@@ -21,8 +21,9 @@ class RepeatManagementTests(unittest.IsolatedAsyncioTestCase):
             "临近预约或提交间隔未到时，暂缓基础检查",
             "只安排今天至少1分钟后的事项",
             "暂时无法确认聊天，稍后再查",
-            "回复与送达未核实",
-            "提交未确认，请勿重复预约；本次不会自动重试",
+            "任务已接收",
+            "到点后由麦麦决定是否回复。",
+            "提交未确认，勿重复预约",
         ):
             self.assertIn(wording, document)
         self.assertNotIn("由预约接管", document)
