@@ -410,6 +410,77 @@ class DayplanTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.plan()["date"], day.day_key(NOW, "UTC"))
         self.assertEqual(self.calls, [])
 
+    async def test_spacing_reopens_before_midnight_without_expiring_dayplan(self):
+        day_start = datetime.fromtimestamp(NOW, timezone.utc).replace(hour=0, minute=0, second=0)
+        midnight = day_start.timestamp() + 86400
+        self.clock_mock.return_value = midnight - 150
+        first = await self.add(90)
+        single = await self.bot.private_wake(
+            "add", at=iso(midnight - 90), timezone="UTC", intent="单次先到", _host_context=self.host
+        )
+        self.assertTrue(single["success"], single)
+        self.clock_mock.return_value = midnight - 90
+        await self.bot._run_wakes()
+        self.clock_mock.return_value = midnight - 60
+        await self.bot._run_wakes()
+        row = self.plan()["items"][first["item_id"]]
+        self.assertEqual((row["status"], row["retry"]), ("blocked", midnight - 30))
+        self.clock_mock.return_value = midnight - 30
+        await self.bot._run_wakes()
+        self.assertEqual(self.plan()["items"][first["item_id"]]["status"], "submitted")
+        self.assertEqual(len(self.calls), 2)
+
+    async def test_coalesced_single_and_day_batch_keep_intents_after_day_rollover(self):
+        day_start = datetime.fromtimestamp(NOW, timezone.utc).replace(hour=0, minute=0, second=0)
+        midnight = day_start.timestamp() + 86400
+        self.clock_mock.return_value = midnight - 180
+        for purpose in ("跨天前事项一", "跨天前事项二"):
+            await self.add(105, purpose)
+
+        def task_item(stamp, call):
+            text = task(int(stamp * 1000)).replace(
+                '{"source": "lonelymai"}', json.dumps(call["metadata"])
+            )
+            return item(text)
+
+        self.clock_mock.return_value = midnight - 75
+        self.result["task_id"] = f"proactive:neko.proactive:{int((midnight - 75) * 1000)}"
+        await self.bot._run_wakes()
+        single = await self.bot.private_wake(
+            "add",
+            at=iso(midnight - 15),
+            timezone="UTC",
+            intent="随后单次依据",
+            _host_context=self.host,
+        )
+        self.assertTrue(single["success"], single)
+        self.clock_mock.return_value = midnight - 15
+        self.result["task_id"] = f"proactive:neko.proactive:{int((midnight - 15) * 1000)}"
+        await self.bot._run_wakes()
+        self.assertEqual(len(self.calls), 2)
+        self.clock_mock.return_value = midnight + 1
+        await self.add(intent="新一天独立事项")
+        request = {
+            "session_id": "session-friend",
+            "items": [
+                task_item(midnight - 75, self.calls[0]),
+                task_item(midnight - 15, self.calls[1]),
+            ],
+        }
+        prompts = await self.bot._wake_prompt(request)
+        self.assertEqual(len(prompts), 2)
+        for purpose in ("跨天前事项一", "跨天前事项二"):
+            self.assertIn(purpose, prompts[0]["parts"][0]["text"])
+        self.assertIn("随后单次依据", prompts[1]["parts"][0]["text"])
+        self.assertEqual(await self.bot._wake_prompt(request), [])
+        rows = self.data()["retained_wakes"]["friend"].values()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["shown"] and row["status"] == "submitted" for row in rows))
+        self.clock_mock.return_value = midnight + 105  # Exactly 180s after the first batch.
+        await self.add(600)
+        self.assertNotIn("retained_wakes", self.data())
+        self.assertEqual(len(self.calls), 2)
+
     async def test_no_automatic_day_hint_in_normal_or_group_requests(self):
         raw = {"session_id": "session-friend", "items": [item("合成普通私聊")]}
         self.assertIsNone(await self.bot.filter_planner_tasks(**raw))

@@ -7,7 +7,7 @@ import re
 
 from .repeat import zone_info, occurrence
 from .time_input import DEFAULT_ZONE, convert_zone, simple_instant
-from .wake_store import PENDING, number, parse_appointment, text, valid_record
+from .wake_store import PENDING, number, parse_appointment, retain_wake_attempts, text, valid_record
 
 MAX_ITEMS = 6
 
@@ -233,6 +233,13 @@ def change_day(
             if len(unknown) > MAX_ITEMS:
                 raise ValueError("day_unknown_retained")
             plan["retained"] = unknown
+            # Crossing midnight doesn't end a submitted task's attribution lease.
+            retain_wake_attempts(
+                data,
+                target,
+                (row for row in plan["items"].values() if row["status"] == "submitted"),
+                now,
+            )
             plan["previous"] = [
                 {k: r[k] for k in ("status", "at", "attempted")} for r in plan["items"].values()
             ]

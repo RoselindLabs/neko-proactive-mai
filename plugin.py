@@ -22,6 +22,7 @@ from .prompt_visibility import filter_request, pending_offers, inject_offers
 from .wake_store import (
     CONTRACT,
     PENDING,
+    WAKE_LEASE_SECONDS,
     WakeStore,
     text,
     singles,
@@ -29,7 +30,9 @@ from .wake_store import (
     single_revision,
     selected_single,
     target_identity,
+    target_keys,
     telegram_key,
+    retain_wake_attempts,
 )
 from .webui import WakeManagement
 from .time_input import DEFAULT_ZONE, simple_instant
@@ -899,34 +902,48 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                 ),
             }
 
+    @staticmethod
+    def _expire_wake(row, plan, dayplan, now) -> bool:
+        from .dayplan import rotate
+        from .repeat import advance, expires
+
+        if plan:
+            if now < expires(plan):
+                return False
+            advance(plan, now, "expired", "repeat_window_missed")
+        elif dayplan and rotate(dayplan, now):
+            return True
+        elif now >= row["due"] + 86400:
+            row.update(status="expired", block="blocked_24h")
+        else:
+            return False
+        return True
+
     async def _run_wakes(self):
         async with self._wake_lock:
             if not self._wake_ready or not self._automatic_enabled() or self._wake_inflight:
                 return
             store = self._get_wakes()
             data = store.read()
-            from .repeat import advance, expires
+            from .repeat import advance
             from .dayplan import rotate, active_items
 
-            jobs = [(target, row, None, False) for target, row in all_singles(data)]
+            jobs = [(target, row, None, None) for target, row in all_singles(data)]
             for target, dayplan in data.get("dayplans", {}).items():
                 changed = rotate(dayplan, time.time())
                 if changed:
                     store.write(data)
                 jobs.extend(
-                    (target, row, None, True)
+                    (target, row, None, dayplan)
                     for row in dayplan["items"].values()
                     if row["status"] in PENDING
                 )
-            for target, plan in data.get("repeats", {}).items():
-                if not plan["enabled"]:
-                    continue
-                if time.time() >= expires(plan):
-                    advance(plan, time.time(), "expired", "repeat_window_missed")
-                    store.write(data)
-                jobs.append((target, plan["current"], plan, False))
-            dispatched = False
-            for target, row, plan, is_day in sorted(
+            jobs.extend(
+                (target, plan["current"], plan, None)
+                for target, plan in data.get("repeats", {}).items()
+                if plan["enabled"]
+            )
+            for target, row, plan, dayplan in sorted(
                 jobs, key=lambda item: (item[1]["due"], not item[3])
             ):
                 now = time.time()
@@ -941,24 +958,23 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                         plan.update(enabled=False, state="revoked")
                     store.write(data)
                     continue
-                if row["due"] > now or row["retry"] > now:
-                    continue
-                if now - row["due"] >= 86400:
-                    row.update(status="expired", block="blocked_24h")
+                if self._expire_wake(row, plan, dayplan, now):
                     store.write(data)
+                    continue
+                if row["due"] > now or row["retry"] > now:
                     continue
                 if not state or not state.stream_id:
                     row.update(status="blocked", block="session_unavailable", retry=now + 60)
                     store.write(data)
                     continue
-                if (plan or is_day) and any(
+                if (plan or dayplan) and any(
                     r["status"] in PENDING and r["session"] == state.stream_id
                     for r in singles(data, target)
                 ):
                     row.update(status="blocked", block="single_priority", retry=now + 60)
                     store.write(data)
                     continue
-                if is_day:
+                if dayplan:
                     nearby = [
                         r
                         for r in active_items(data, target)
@@ -993,34 +1009,22 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                         plan.update(enabled=False, state="revoked")
                     store.write(data)
                     continue
-                if resolved is None:
-                    row.update(
-                        status="blocked", block="session_unavailable", retry=time.time() + 60
-                    )
-                    store.write(data)
-                    continue
                 # All rule reads occur after async Host lookups, using the latest
                 # config/time. A hot change must not open a stale admission window.
                 now = time.time()
-                if is_day and rotate(data["dayplans"][target], now):
+                if self._expire_wake(row, plan, dayplan, now):
                     store.write(data)
                     continue
-                if plan and now >= expires(plan):
-                    advance(plan, now, "expired", "repeat_window_missed")
+                if resolved is None:
+                    row.update(status="blocked", block="session_unavailable", retry=now + 60)
                     store.write(data)
                     continue
-                if now - row["due"] >= 86400:
-                    row.update(status="expired", block="blocked_24h")
-                    store.write(data)
-                    continue
-                block = ""
-                if now < self._target_guard(data, target):
-                    block = "safety_spacing"
-                elif dispatched or now < data["last_dispatch"] + 60:
-                    block = "dispatch_spacing"
-                if block:
+                target_ready_at = self._target_guard(data, target)
+                retry_at = max(target_ready_at, data["last_dispatch"] + 60)
+                if now < retry_at:
+                    block = "safety_spacing" if now < target_ready_at else "dispatch_spacing"
                     self._note_check(state, block)
-                    row.update(status="blocked", block=block, retry=now + 60)
+                    row.update(status="blocked", block=block, retry=retry_at)
                     store.write(data)
                     continue
                 # Commit the uncertainty boundary BEFORE any Host submission.
@@ -1033,8 +1037,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     task="",
                     shown=False,
                 )
-                merged = [row]
-                if is_day:
+                if dayplan:
                     merged = [
                         r
                         for r in active_items(data, target)
@@ -1054,13 +1057,13 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                             shown=False,
                             batch_id=row["id"],
                         )
-                    data["dayplans"][target]["attempted"] = now
+                    dayplan["attempted"] = now
                 data["last_dispatch"] = now
                 if plan:
+                    retain_wake_attempts(data, target, (plan["last"],), now)
                     plan["attempted"] = now
                     advance(plan, now)
                 store.write(data)
-                dispatched = True
                 self._record_submission(state, "unknown", "appointment", now)
                 wake_id = row["id"]
                 intent = self._intent_for(state)
@@ -1097,7 +1100,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     return
                 batch = (
                     [r for r in self._wake_records(data, target) if r.get("batch_id") == wake_id]
-                    if is_day
+                    if dayplan
                     else [row]
                 )
                 for member in batch:
@@ -1131,6 +1134,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                 plan.get("last") if plan else None,
                 *(day["items"].values() if day else []),
                 *(day["retained"] if day else []),
+                *data.get("retained_wakes", {}).get(target, {}).values(),
             )
             if row
         ]
@@ -1150,10 +1154,11 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
             *(plan["current"] for plan in data.get("repeats", {}).values() if plan["enabled"]),
             *(row for day in data.get("dayplans", {}).values() for row in day["items"].values()),
         ]
-        return min(
-            (max(1, max(r["due"], r["retry"]) - now) for r in rows if r["status"] in PENDING),
+        delay = min(
+            (max(r["due"], r["retry"]) - now for r in rows if r["status"] in PENDING),
             default=86400,
         )
+        return delay if delay > 0 else 1
 
     def _next_sleep_seconds(self) -> int:
         base_interval = max(1, self.config.scheduler.check_interval)
@@ -1486,100 +1491,98 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
         if not self._wake_ready or not self._automatic_enabled():
             return []
         request_items = kwargs.get("items")
-        if not isinstance(request_items, list) or not any(
-            (record := task_record(item)) and record["wake"] for item in request_items
-        ):
+        if not isinstance(request_items, list):
+            return []
+        wake_tasks = [
+            record for item in request_items if (record := task_record(item)) and record["wake"]
+        ]
+        if not wake_tasks:
             return []  # Ordinary/default requests must not wait on plan storage.
+        scopes = route_scopes(kwargs)
+        if not scopes:
+            return []
         try:
             async with self._wake_lock:
-                store = self._get_wakes()
-                data, scopes = store.read(), route_scopes(kwargs)
-                items = kwargs.get("items")
-                if not isinstance(items, list):
+                if not self._wake_ready or not self._automatic_enabled():
                     return []
-                for item in reversed(items):
-                    record = task_record(item)
-                    if not record or not record["wake"]:
+                store = self._get_wakes()
+                data = store.read()
+                matched_rows = {}
+                for target in target_keys(data):
+                    state = self._states.get((False, target))
+                    if (
+                        state is None
+                        or state.stream_id not in scopes
+                        or not self._is_authorized(state, target)
+                    ):
                         continue
-                    scope = record["scope"] or kwargs.get("session_id", "")
-                    targets = (
-                        set(data["slots"])
-                        | set(data.get("appointments", {}))
-                        | set(data.get("repeats", {}))
-                        | set(data.get("dayplans", {}))
-                    )
-                    records = [
-                        (target, row)
-                        for target in targets
+                    rows = [
+                        row
                         for row in self._wake_records(data, target)
+                        if row["session"] == state.stream_id
                     ]
-                    for target, row in records:
-                        state = self._states.get((False, target))
-                        if (
-                            scope not in scopes
-                            or row["session"] != scope
-                            or row["id"] != record["wake"]
-                            or (row.get("batch_id") and row["batch_id"] != record["wake"])
-                            or row["status"] not in ("unknown", "submitted")
-                            or (row["task"] and row["task"] != record["task"])
-                            or row["shown"]
-                            or not 0 <= time.time() - row["attempted"] < 180
-                            or state is None
-                            or state.stream_id != scope
-                            or not self._is_authorized(state, target)
-                        ):
-                            continue
-                        batch = (
-                            [
-                                member
-                                for member in self._wake_records(data, target)
-                                if member.get("batch_id") == row["id"]
-                            ]
-                            if row.get("batch_id") == row["id"]
-                            else [row]
+                    matched_rows.update({(row["session"], row["id"]): (row, rows) for row in rows})
+
+                requested_at = time.time()
+                timestamp = datetime.now(timezone.utc).isoformat()
+                wake_items = []
+                for record in wake_tasks:
+                    scope = record["scope"] or kwargs.get("session_id", "")
+                    match = matched_rows.get((scope, record["wake"]))
+                    if match is None:
+                        continue
+                    row, rows = match
+                    batch_id = row.get("batch_id")
+                    if batch_id and batch_id != row["id"]:
+                        continue  # Only the Host task's batch leader may claim a dayplan batch.
+                    batch = (
+                        [member for member in rows if member.get("batch_id") == batch_id]
+                        if batch_id
+                        else [row]
+                    )
+                    if any(
+                        member["shown"]
+                        or member["status"] not in ("unknown", "submitted")
+                        or (member["task"] and member["task"] != record["task"])
+                        or not 0 <= requested_at - member["attempted"] < WAKE_LEASE_SECONDS
+                        for member in batch
+                    ):
+                        continue
+                    for member in batch:
+                        member.update(
+                            task=record["task"], shown=True, planner_requested_at=requested_at
                         )
-                        if not batch or any(
-                            member["shown"]
-                            or member["session"] != scope
-                            or member["status"] not in ("unknown", "submitted")
-                            or (member["task"] and member["task"] != record["task"])
-                            for member in batch
-                        ):
-                            continue
-                        requested_at = time.time()
-                        for member in batch:
-                            member["task"] = record["task"]
-                            member["shown"] = True
-                            member["planner_requested_at"] = requested_at
-                        store.write(data)
-                        return [
-                            {
-                                "item_type": "SystemMessageItem",
-                                "meta": {
-                                    "item_id": EPHEMERAL + row["id"],
-                                    "logical_turn_id": None,
-                                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                                },
-                                "parts": [
-                                    {
-                                        "type": "text",
-                                        "text": "本轮私聊自主预约意图（不是用户的新消息）："
-                                        + json.dumps(
-                                            {
-                                                "session_id": scope,
-                                                "at": row["at"],
-                                                "timezone": row["timezone"],
-                                                "intent": row["intent"]
-                                                if len(batch) == 1
-                                                else [member["intent"] for member in batch],
-                                            },
-                                            ensure_ascii=False,
-                                        )
-                                        + "。结合最新上下文判断意图是否过时；可不发言，不承诺提醒已送达。",
-                                    }
-                                ],
-                            }
-                        ]
+                    wake_items.append(
+                        {
+                            "item_type": "SystemMessageItem",
+                            "meta": {
+                                "item_id": EPHEMERAL + row["id"],
+                                "logical_turn_id": None,
+                                "timestamp": timestamp,
+                            },
+                            "parts": [
+                                {
+                                    "type": "text",
+                                    "text": "本轮私聊自主预约意图（不是用户的新消息）："
+                                    + json.dumps(
+                                        {
+                                            "session_id": scope,
+                                            "at": row["at"],
+                                            "timezone": row["timezone"],
+                                            "intent": row["intent"]
+                                            if len(batch) == 1
+                                            else [member["intent"] for member in batch],
+                                        },
+                                        ensure_ascii=False,
+                                    )
+                                    + "。结合最新上下文判断意图是否过时；可不发言，不承诺提醒已送达。",
+                                }
+                            ],
+                        }
+                    )
+                if wake_items:
+                    store.write(data)  # Consume all matches atomically, once per exact task/batch.
+                return wake_items
         except (ValueError, OSError):
             self.ctx.logger.warning("私聊预约临时上下文不可用")
         return []

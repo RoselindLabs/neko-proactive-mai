@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import importlib
 import json
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import test_wakes as fixtures
 from test_wakes import NOW, iso
@@ -121,6 +121,60 @@ class RepeatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.plan()["current"]["due"], NOW + 360)
         self.bot.ctx.maisaka.proactive.trigger.assert_not_awaited()
 
+    async def test_one_minute_repeat_retries_at_exact_target_guard(self):
+        await self.create(1)
+        await self.due(60.5)
+        await self.due(120.25)
+        current = self.plan()["current"]
+        self.assertEqual((current["block"], current["retry"]), ("safety_spacing", NOW + 120.5))
+        self.assertEqual(self.bot._wake_delay(), 0.25)
+        await self.due(120.499)
+        self.bot.ctx.maisaka.proactive.trigger.assert_awaited_once()
+        await self.due(120.5)
+        plan = self.plan()
+        self.assertEqual(plan["last"]["id"], current["id"])
+        self.assertEqual(plan["last"]["attempted"], NOW + 120.5)
+        self.assertEqual(plan["current"]["due"], NOW + 180)
+        self.assertEqual(self.bot.ctx.maisaka.proactive.trigger.await_count, 2)
+
+    async def test_earlier_job_crossing_24h_keeps_repeat_valid_and_strictly_future(self):
+        plan = await self.create(2880)
+        await self.reserve(172800)  # Runs first at the same due time.
+        boundary = plan["current"]["due"] + 86400
+        lookup = self.bot.ctx.chat.get_stream_by_user_id.side_effect
+
+        async def crosses_boundary(user):
+            self.clock_mock.return_value = boundary
+            return lookup(user)
+
+        self.bot.ctx.chat.get_stream_by_user_id.side_effect = crosses_boundary
+        await self.due(boundary - NOW - 0.5)
+        self.assertEqual(self.rows()["friend"]["block"], "blocked_24h")
+        current = self.plan()
+        self.assertEqual((current["enabled"], current["state"]), (True, "active"))
+        self.assertEqual(current["last"]["block"], "repeat_window_missed")
+        self.assertEqual(current["current"]["due"], NOW + 345600)
+        store = fixtures.WakeStore(self.directory.name)
+        store.recover(boundary + 1)
+        self.assertEqual(store.read()["repeats"]["friend"], current)
+        self.bot.ctx.maisaka.proactive.trigger.assert_not_awaited()
+
+    async def test_repeat_own_lookup_expires_before_recording_session_unavailable(self):
+        plan = await self.create(2880)
+        boundary = plan["current"]["due"] + 86400
+
+        async def crosses_boundary(_user):
+            self.clock_mock.return_value = boundary
+            return None
+
+        self.bot.ctx.chat.get_stream_by_user_id.side_effect = crosses_boundary
+        await self.due(boundary - NOW - 0.5)
+        current = self.plan()
+        self.assertTrue(current["enabled"])
+        self.assertEqual(current["last"]["block"], "repeat_window_missed")
+        self.assertEqual(current["current"]["due"], NOW + 345600)
+        self.bot.ctx.maisaka.proactive.trigger.assert_not_awaited()
+
     async def test_pause_resume_delete_preserve_shared_guard_and_do_not_replay(self):
         await self.create(2)
         await self.due(120)
@@ -179,6 +233,58 @@ class RepeatTests(unittest.IsolatedAsyncioTestCase):
         self.bot._get_wakes().write(data)
         self.assertNotEqual(self.plan()["intent"], unknown["intent"])
         self.assertIsNone(self.plan()["last"])
+
+    async def test_repeated_replacement_and_delete_preserve_all_unknown_attempts(self):
+        from test_prompt_visibility import item, task
+
+        trigger = self.bot.ctx.maisaka.proactive.trigger
+        trigger.return_value = None
+        await self.create(1)
+        for stamp in (60, 120):
+            await self.due(stamp)
+        first, second = [call.kwargs["metadata"]["neko_wake_id"] for call in trigger.call_args_list]
+
+        self.assertTrue((await self.rep("delete"))["success"])
+        await self.create(1)
+        await self.due(180)
+        third = self.plan()["last"]["id"]
+        self.assertTrue((await self.rep("delete"))["success"])
+        store = fixtures.WakeStore(self.directory.name)
+        self.bot._wakes = store
+        await self.due(360)
+        store.recover(NOW + 360)
+        data = store.read()
+        self.assertEqual(data["version"], 4)
+        self.assertEqual(set(data["retained_wakes"]["friend"]), {first, second})
+        for wake_id in (first, second, third):
+            row = self.bot._find_wake(data, "friend", wake_id)
+            self.assertEqual(row["status"], "unknown")
+        first_task = task(int((NOW + 60) * 1000)).replace(
+            '{"source": "lonelymai"}', json.dumps(trigger.call_args_list[0].kwargs["metadata"])
+        )
+        self.assertEqual(
+            await self.bot._wake_prompt(
+                {"session_id": "session-friend", "items": [item(first_task)]}
+            ),
+            [],
+        )
+        self.assertEqual(store.read(), data)
+        self.assertEqual(trigger.await_count, 3)
+
+    async def test_retaining_unknown_at_capacity_refuses_new_attempt_without_erasing_old(self):
+        trigger = self.bot.ctx.maisaka.proactive.trigger
+        trigger.return_value = None
+        await self.create(1)
+        await self.due(60)
+        store = self.bot._get_wakes()
+        original = store.path.read_bytes()
+        unknown = self.plan()["last"]
+        with patch("wake_test.wake_store.MAX_BYTES", len(original) + 20):
+            with self.assertRaisesRegex(ValueError, "wake_index_full"):
+                await self.due(120)
+        self.assertEqual(store.path.read_bytes(), original)
+        self.assertEqual(self.plan()["last"], unknown)
+        trigger.assert_awaited_once()
 
     async def test_disabled_revoked_session_and_cross_chat_cannot_create_or_submit(self):
         for host in [

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 CONTRACT = "neko.tools.context.v1"
 MAX_BYTES = 262144
 MAX_TARGETS = 128
+WAKE_LEASE_SECONDS = 180
 PENDING = {"scheduled", "blocked"}
 STATUSES = PENDING | {"submitted", "rejected", "unknown", "expired", "cancelled", "revoked"}
 
@@ -37,7 +39,10 @@ def target_identity(target):
 
 def target_keys(data):
     return set().union(
-        *(data.get(name, {}) for name in ("slots", "appointments", "repeats", "dayplans"))
+        *(
+            data.get(name, {})
+            for name in ("slots", "appointments", "repeats", "dayplans", "retained_wakes")
+        )
     )
 
 
@@ -123,6 +128,49 @@ def valid_record(row):
     )
 
 
+def retain_wake_attempts(data, target, rows, now) -> None:
+    """Keep attribution when replacing a record that can still reach the Hook or is unknown."""
+    for row in rows:
+        if not row or not row["attempted"]:
+            continue
+        if row["status"] == "unknown" or (
+            row["status"] == "submitted"
+            and not row["shown"]
+            and now < row["attempted"] + WAKE_LEASE_SECONDS
+        ):
+            data.setdefault("retained_wakes", {}).setdefault(target, {})[row["id"]] = row
+
+
+def _valid_retained_wakes(rows):
+    if not isinstance(rows, dict) or not rows:
+        return False
+    for wake_id, row in rows.items():
+        if (
+            not valid_record(row)
+            or wake_id != row["id"]
+            or not row["attempted"]
+            or row["status"] not in ("unknown", "submitted")
+        ):
+            return False
+        if "batch_id" in row:
+            batch_id = row["batch_id"]
+            leader = rows.get(batch_id) if text(batch_id, 32) else None
+            if not isinstance(leader, dict) or any(
+                row.get(key) != leader.get(key)
+                for key in (
+                    "batch_id",
+                    "session",
+                    "status",
+                    "attempted",
+                    "task",
+                    "shown",
+                    "planner_requested_at",
+                )
+            ):
+                return False
+    return True
+
+
 def parse_appointment(at, zone, intent, now):
     if not text(at, 64) or not text(zone, 64) or not text(intent, 240):
         raise ValueError("invalid_time_or_intent")
@@ -193,11 +241,18 @@ class WakeStore:
         if any(not text(target, 128) or not validate_day(plan) for target, plan in plans.items()):
             raise ValueError("invalid_day_record")
         extra = data.get("appointments")
+        retained = data.get("retained_wakes", {})
         if (
             not isinstance(extra, dict)
-            or len(set(data["slots"]) | set(repeats) | set(plans) | set(extra)) > MAX_TARGETS
+            or not isinstance(retained, dict)
+            or len(target_keys(data)) > MAX_TARGETS
         ):
             raise ValueError("invalid_wake_index")
+        if any(
+            not text(target, 128) or not _valid_retained_wakes(rows)
+            for target, rows in retained.items()
+        ):
+            raise ValueError("invalid_wake_record")
         for target, rows in extra.items():
             if (
                 not text(target, 128)
@@ -222,25 +277,32 @@ class WakeStore:
 
     def write(self, data):
         previous = self.read()  # Corrupt/unknown disk state is never treated as an empty index.
+        if retained := data.get("retained_wakes"):
+            # Old confirmed enqueues only need attribution during their original lease.
+            now = time.time()
+            for target, rows in list(retained.items()):
+                live = {
+                    wake_id: row
+                    for wake_id, row in rows.items()
+                    if row["status"] == "unknown" or now < row["attempted"] + WAKE_LEASE_SECONDS
+                }
+                if live:
+                    retained[target] = live
+                else:
+                    del retained[target]
+            if not retained:
+                del data["retained_wakes"]
         # First Telegram write is the sole format transition, in the same bounded
         # atomic replacement as the plan. No QQ row or dispatch timestamp changes.
-        if previous["version"] == 5 or any(t.startswith("telegram:") for t in target_keys(data)):
+        targets = target_keys(data)
+        if previous["version"] == 5 or any(t.startswith("telegram:") for t in targets):
             data["version"] = 5
-        for target in target_keys(data):
+        for target in targets:
             target_identity(target)
             if target.startswith("telegram:") and target in data.get("dayplans", {}):
                 raise ValueError("telegram_dayplan_not_supported")
         raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
-        if (
-            len(raw) > MAX_BYTES
-            or len(
-                set(data["slots"])
-                | set(data.get("repeats", {}))
-                | set(data.get("dayplans", {}))
-                | set(data.get("appointments", {}))
-            )
-            > MAX_TARGETS
-        ):
+        if len(raw) > MAX_BYTES or len(targets) > MAX_TARGETS:
             raise ValueError("wake_index_full")
         self.directory.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix=".private-wakes-", dir=self.directory)

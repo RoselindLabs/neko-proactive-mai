@@ -6,7 +6,7 @@ import re
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .wake_store import PENDING, number, parse_appointment, text, valid_record
+from .wake_store import PENDING, number, parse_appointment, retain_wake_attempts, text, valid_record
 
 
 def zone_info(zone):
@@ -194,6 +194,8 @@ def set_plan(
     plan["current"] = occurrence(plan, next_due(plan, now))
     if old and "last_skip" in old:
         plan["last_skip"] = old["last_skip"]
+    if previous and old is None:
+        retain_wake_attempts(data, target, (previous["last"],), now)
     data["repeats"][target] = plan
     return plan
 
@@ -211,7 +213,7 @@ def change_plan(data, target, action, now):
             plan.update(enabled=True, state="active")
             plan["current"] = occurrence(plan, next_due(plan, now))
     elif action == "repeat_delete":
-        # Retain only a guard on the existing single-slot record/tombstone.
+        # Preserve the guard and latest attempt on the existing single-slot record/tombstone.
         row = data["slots"].get(target)
         if row is None and plan["attempted"]:
             row = occurrence(plan, plan["current"]["due"])
@@ -220,6 +222,7 @@ def change_plan(data, target, action, now):
         if row is not None:
             row["guard"] = max(row.get("guard", 0), plan["attempted"])
             if plan["last"] and plan["last"]["attempted"]:
+                retain_wake_attempts(data, target, (row.get("repeat_last"),), now)
                 row["repeat_last"] = plan["last"]
         del data["repeats"][target]
     else:

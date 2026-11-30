@@ -106,6 +106,69 @@ class PlanDispatchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.bot._states[(False, "friend")].last_proactive_time, NOW + 299)
                 self.bot._get_last_msg_time.assert_not_awaited()
 
+    async def test_coalesced_repeat_tasks_each_supply_their_intent_once_before_ack(self):
+        async def repeat(**fields):
+            result = await self.bot.private_repeat("set", _host_context=self.host, **fields)
+            self.assertTrue(result["success"], result)
+
+        await repeat(interval_minutes=1, intent="较早轮次的原依据")
+        queued = []
+
+        async def rpc(method, plugin_id, payload, **kwargs):
+            if payload["capability"] != "maisaka.proactive.trigger":
+                return await self.original_rpc(method, plugin_id, payload, **kwargs)
+            args = payload["args"]
+            self.assertEqual(args["stream_id"], "session-friend")
+            self.assertFalse(self.bot._wake_lock.locked())
+            stamp = int(self.clock_mock.return_value * 1000)
+            text = task(stamp).replace('{"source": "lonelymai"}', json.dumps(args["metadata"]))
+            queued.append((args["metadata"]["neko_wake_id"], item(text)))
+            if len(queued) == 1:
+                return None  # The first task is still in Host's queue; its ACK was lost.
+
+            first_id, second_id = [wake_id for wake_id, _ in queued]
+            request = {
+                "session_id": "session-friend",
+                "items": [queued[0][1], queued[1][1], queued[0][1]],
+            }
+            wrong_session = {**request, "session_id": "another-session"}
+            self.assertEqual(await self.bot._wake_prompt(wrong_session), [])
+            responses = await asyncio.gather(
+                self.bot.filter_planner_tasks(**request), self.bot.filter_planner_tasks(**request)
+            )
+            items = [
+                item for response in responses for item in response["modified_kwargs"]["items"]
+            ]
+            self.assertEqual(len(items), 2)
+            self.assertIn("较早轮次的原依据", items[0]["parts"][0]["text"])
+            self.assertIn("较晚轮次的新依据", items[1]["parts"][0]["text"])
+            data, _ = self.records()
+            for wake_id in (first_id, second_id):
+                row = self.bot._find_wake(data, "friend", wake_id)
+                self.assertEqual(row["status"], "unknown")
+                self.assertEqual(row["planner_requested_at"], NOW + 120)
+            return {"success": True, "task_id": f"proactive:neko.proactive:{stamp}", "queued": True}
+
+        self.context._rpc_call = rpc
+        self.clock_mock.return_value = NOW + 60
+        await self.bot._run_wakes()
+        self.clock_mock.return_value = NOW + 61
+        await repeat(intent="较晚轮次的新依据")
+        self.bot._wakes = None
+        self.bot._get_wakes().recover(NOW + 61)
+        self.clock_mock.return_value = NOW + 120
+        await self.bot._run_wakes()
+
+        data, last = self.records()
+        self.assertEqual(last["status"], "submitted")
+        self.assertEqual(last["task"], f"proactive:neko.proactive:{int((NOW + 120) * 1000)}")
+        first = data["retained_wakes"]["friend"][queued[0][0]]
+        self.assertTrue(first["shown"])
+        self.assertEqual(first["task"], f"proactive:neko.proactive:{int((NOW + 60) * 1000)}")
+        self.assertEqual(first["status"], "unknown")
+        await self.bot._run_wakes()
+        self.assertEqual(len(queued), 2)
+
     async def test_other_target_write_is_not_lost_while_rpc_awaits_and_same_target_edit_denied(
         self,
     ):

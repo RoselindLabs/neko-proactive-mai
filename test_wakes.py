@@ -331,8 +331,9 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         await self.reserve()
         await self.due()
         self.bot.ctx.maisaka.proactive.trigger.assert_awaited_once()
-        await self.due()  # Next pass observes the durable global safety boundary.
+        await self.due(80)  # A later pass must wait only for the original global boundary.
         self.assertEqual(self.rows()["other"]["block"], "dispatch_spacing")
+        self.assertEqual(self.rows()["other"]["retry"], NOW + 120)
         await self.due(119)
         self.bot.ctx.maisaka.proactive.trigger.assert_awaited_once()
         await self.due(120)

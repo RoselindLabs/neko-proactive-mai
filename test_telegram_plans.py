@@ -245,6 +245,12 @@ class TelegramPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["last"], plan["last"])
         self.assertEqual(after["current"]["due"], NOW + 900)
         self.assertEqual(len(self.sent), 1)
+        self.clock_mock.return_value = NOW + 900
+        await self.bot._run_wakes()
+        retained = self.data()
+        self.assertEqual(retained["version"], 5)
+        self.assertEqual(retained["retained_wakes"][self.KEY][plan["last"]["id"]], plan["last"])
+        self.assertEqual(len(self.sent), 2)  # Another nominal round, not the retained unknown.
 
     async def test_revoke_during_lookup_cas_old_account_history_and_never_restore_revoked(self):
         stale = await self.view()
