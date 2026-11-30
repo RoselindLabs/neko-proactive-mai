@@ -17,40 +17,40 @@ from .wake_store import (
 )
 
 STATUSES = {
-    "scheduled": "待唤醒",
-    "blocked": "等待规则放行",
-    "submitted": "宿主已入队",
-    "rejected": "宿主已拒绝",
-    "unknown": "提交结果未知",
+    "scheduled": "待到点检查",
+    "blocked": "已到点，待处理",
+    "submitted": "任务已接收",
+    "rejected": "提交被拒绝",
+    "unknown": "提交未确认",
     "cancelled": "已取消",
     "expired": "已过期",
-    "revoked": "授权或会话已失效",
+    "revoked": "聊天或授权已失效",
 }
 REASONS = {
     "": "—",
     "activity_hours": "活动时段外",
     "cooldown": "最小间隔未到",
-    "safety_spacing": "等待计划60秒安全间距",
+    "safety_spacing": "等待本聊天的60秒间隔",
     "isolation": "真人静默期未到",
-    "dispatch_spacing": "等待预约提交间隔",
+    "dispatch_spacing": "等待全局60秒间隔",
     "restart_missed": "重载时已错过，不补执行",
-    "blocked_24h": "已等待24小时，停止执行",
-    "authorization_or_session_changed": "名单或真实会话已改变",
-    "session_unavailable": "真实会话或账号暂不可核实，稍后重查；未提交或撤销计划",
+    "blocked_24h": "等待已满24小时",
+    "authorization_or_session_changed": "聊天或授权已变更",
+    "session_unavailable": "暂时无法确认聊天，稍后再查",
     "probability": "本轮概率未命中",
     "checking": "正在检查",
     "eligible": "本轮条件通过",
     "appointment": "正在检查计划",
-    "plan_spacing": "临近计划或60秒安全间距，稍后检查基础唤醒",
-    "simple_wake_time": "按北京时间填写10分钟后、21:30、明天09:00或日期时间，须为未来1分钟至7天",
-    "simple_today_time": "日程只能设今天北京时间的未来时刻：填HH:MM，至少1分钟后，不能设明天或已过时间",
-    "simple_repeat_choice": "间隔分钟与每天时刻二选一，如interval_minutes=120或local_time=21:00",
-    "single_priority": "等待单次预约结束",
-    "repeat_window_missed": "本次已跳过，等待下一轮",
+    "plan_spacing": "临近预约或提交间隔未到，暂缓基础检查",
+    "simple_wake_time": "请选择未来1分钟至7天的北京时间，如10分钟后、21:30或明天09:00",
+    "simple_today_time": "请填今天的北京时间（HH:MM），至少1分钟后",
+    "simple_repeat_choice": "interval_minutes 和 local_time 二选一，如120分钟或每天21:00",
+    "single_priority": "单次预约优先",
+    "repeat_window_missed": "已错过这轮，等待下一轮",
     "repeat_deleted": "重复计划已删除",
-    "day_ended": "已跨天，旧事项不补执行",
-    "dayplan_priority": "临近当天事项，本次重复已跳过",
-    "day_merge_wait": "等待相近事项一起判断（最多60秒）",
+    "day_ended": "已跨天，不补执行",
+    "dayplan_priority": "今天的事项优先，已跳过这轮",
+    "day_merge_wait": "等相近事项一起处理（最多60秒）",
 }
 ERRORS = {
     "telegram_dayplan_not_supported": "Telegram私聊仅支持单次与重复计划",
@@ -58,42 +58,42 @@ ERRORS = {
     "simple_wake_time": REASONS["simple_wake_time"],
     "simple_today_time": REASONS["simple_today_time"],
     "simple_repeat_choice": REASONS["simple_repeat_choice"],
-    "single_identity_required": "先查看预约列表，选择一条预约及其当前版本后再修改或取消",
-    "single_not_found": "没有找到这条单次预约，请刷新列表",
-    "single_future_only": "只能修改未来尚未尝试的预约，或取消仍待执行的预约",
-    "invalid_day_input": "日程字段无效：时刻/时区、240字以内依据和当前事项版本必须是有界文本",
-    "day_session_changed": "日程属于旧真实会话，不能借用其意图或额度",
-    "day_timezone_fixed": "日程时区已固定，请沿用当前日程时区",
-    "day_clock_reversed": "当前日期早于已保存日程，未重置额度",
+    "single_identity_required": "请从列表选择预约及其当前版本",
+    "single_not_found": "未找到预约，请刷新列表",
+    "single_future_only": "可修改未到点的预约，或取消待处理的预约",
+    "invalid_day_input": "请核对日程时间、时区、事项版本和240字以内的依据",
+    "day_session_changed": "这份日程属于旧聊天，不能移用",
+    "day_timezone_fixed": "请沿用原日程时区",
+    "day_clock_reversed": "当前日期早于已保存日程，今天的额度未重置",
     "day_time_outside_today": "事项必须是该时区今天的未来时刻",
-    "day_unknown_retained": "保留的未知日程已达上限，未清除或重放旧事项",
+    "day_unknown_retained": "未确认的日程记录已满，暂不能新增",
     "day_full": "今天最多6项，已取消和已尝试项仍计入额度",
-    "day_item_not_found": "没有找到当前私聊的这项日程",
-    "day_future_only": "只能修改或取消尚未到点、从未提交的今天事项",
-    "record_not_found": "这条记录已改变或已删除，请刷新列表",
-    "record_future_only": "待执行事项请先取消，只有已结束的记录可以删除",
-    "wake_submission_inflight": "该私聊正在提交Host，稍后刷新核对；不会自动重试",
+    "day_item_not_found": "未找到当前聊天的这个事项",
+    "day_future_only": "只能修改或取消今天尚未到点的事项",
+    "record_not_found": "记录已变更或删除，请刷新列表",
+    "record_future_only": "请先取消待处理事项，再删除记录",
+    "wake_submission_inflight": "正在提交计划，请稍后刷新核对",
     "invalid_repeat": "选择固定间隔或每天，并填写联系依据",
     "invalid_repeat_interval": "间隔须为1～10080分钟",
     "invalid_repeat_clock": "每天时刻须为HH:MM，不能同时填写间隔或首次时刻",
     "repeat_not_found": "当前没有重复计划",
-    "repeat_revoked": "这份重复计划已撤权失效，不能暂停或恢复；保留原记录，不会重新执行",
+    "repeat_revoked": "重复计划已失效，不能暂停或继续",
     "daily_time_unavailable": "未来当地时刻不可用",
-    "wake_disabled": "插件或自动调度已关闭，未保存新预约；仍可取消待执行预约",
-    "private_chat_not_authorized": "目标不在当前私聊授权名单中",
-    "trusted_private_context_required": "当前无法核实可用的已授权私聊上下文；可能未就绪、调度关闭或会话查询异常，请管理员核查",
-    "session_changed": "真实会话已改变，请刷新后重新选择",
-    "stale_wake_revision": "预约已被模型、调度器或其他管理员修改，请刷新后重新选择",
+    "wake_disabled": "自动唤醒已关闭或未就绪",
+    "private_chat_not_authorized": "当前私聊未获授权",
+    "trusted_private_context_required": "暂时无法确认当前授权私聊，请管理员核查",
+    "session_changed": "无法确认所选聊天，请刷新后重选",
+    "stale_wake_revision": "预约有更新，请刷新后重选",
     "invalid_time_or_intent": "填写带偏移的绝对时刻、IANA时区及1～240字符意图",
     "timezone_offset_required": "预约时刻必须带UTC偏移，例如+08:00",
     "timezone_offset_mismatch": "时刻的UTC偏移与所选IANA时区不匹配",
     "invalid_timezone": "IANA时区无效，例如Asia/Shanghai",
     "time_must_be_60s_to_7d_in_future": "新时刻必须在未来60秒至7天内",
-    "wake_index_full": "预约存储已满，可修改已有目标；未清除未知记录",
+    "wake_index_full": "预约记录已满，未能保存",
     "invalid_management_request": "管理参数无效，请刷新后重新选择目标",
-    "add_identity_not_allowed": "新增add不填item_id/version；修改已有安排请先get，再按完整ID和当前version执行update",
+    "add_identity_not_allowed": "add 不填 item_id 或 version；修改请先 get，再用 update",
     **{
-        code: "预约索引不可用，请管理员核查存储与记录完整性；保留原记录，不要清账或重建计划补发"
+        code: "无法读取预约记录，请管理员核查。请勿清除记录或重复预约"
         for code in (
             "unsafe_wake_index",
             "wake_index_too_large",
@@ -129,30 +129,30 @@ def tool_result(kind, result, *, selected=None):
         view["can_update"] = editable
         view["can_cancel"] = editable if kind == "dayplan" else row["status"] in PENDING
         if row.get("block"):
-            view["reason"] = REASONS.get(row["block"], "等待条件或历史原因未识别")
+            view["reason"] = REASONS.get(row["block"], "原因未识别")
         if row.get("planner_requested_at"):
-            view["observation"] = "已到达Planner请求前Hook，不证明模型完成或消息送达"
+            view["observation"] = "已准备唤醒内容"
         elif row.get("shown"):
-            view["observation"] = "旧记录仅确认临时提示已提供，不推断是否回复"
+            view["observation"] = "曾提供预约意图，时间未记录"
         return view
 
     if not result["success"]:
         code = result.get("error", "")
         hints = {
-            "invalid_action": "按工具action枚举选择操作；先get查看已有计划。",
-            "invalid_time_or_intent": "新增须同时填写at和1～240字intent；时间用北京时间，update省略字段保留原值。",
-            "invalid_day_input": "at、intent、item_id、version须为文本；新增at填今天北京时间HH:MM，intent为1～240字。",
-            "invalid_repeat": "首次set须填1～240字intent，并选interval_minutes或local_time；已有计划先get，省略字段保留。",
-            "invalid_timezone": "模型无需填写timezone；新计划用北京时间。旧计划时区异常请让管理员核查。",
-            "timezone_offset_required": "at用工具支持的北京时间格式，无需填写timezone或UTC偏移。",
-            "timezone_offset_mismatch": "at用工具支持的北京时间格式，无需填写timezone或UTC偏移。",
-            "day_timezone_fixed": "旧日程保留原时区；新at仍填今天北京时间HH:MM，无需填写timezone。",
-            "stale_wake_revision": "版本已变化；重新get，核对目标item_id及最新version后再update/cancel，不要改为add。",
-            "single_identity_required": "先get，复制目标的完整item_id和version再update/cancel；不要猜编号或改为add。",
-            "single_not_found": "未找到目标；重新get核对item_id/version，不要猜编号或改为add。",
-            "day_item_not_found": "未找到目标；先get，再复制目标item_id/version；不要猜编号或改为add。",
-            "wake_disabled": "插件或调度未就绪/关闭；当前工具未执行，请让管理员核查开关。",
-            "wake_storage_unavailable": "存储不可用；请让管理员核查，勿通过新建计划补发。",
+            "invalid_action": "请选择受支持的 action；可用 get 查看计划。",
+            "invalid_time_or_intent": "新增须填北京时间 at 和1～240字的 intent；修改时可省略不变的字段。",
+            "invalid_day_input": "新增用今天的 HH:MM 填 at，并填写事项 intent。修改或取消请用列表里的 item_id 和 version。",
+            "invalid_repeat": "首次 set 请填1～240字的 intent，再选 interval_minutes 或 local_time。",
+            "invalid_timezone": "请选择北京时间，不填 timezone。若旧计划时区有误，请管理员核查。",
+            "timezone_offset_required": "at 请用北京时间，不填 timezone 或偏移。",
+            "timezone_offset_mismatch": "at 请用北京时间，不填 timezone 或偏移。",
+            "day_timezone_fixed": "保留旧日程时区；at 填今天北京时间 HH:MM，不填 timezone。",
+            "stale_wake_revision": "版本有更新，请重新 get 核对 item_id 和 version，不要改为 add。",
+            "single_identity_required": "先 get，按完整的 item_id 和 version 修改或取消。",
+            "single_not_found": "未找到预约，请重新 get 核对 item_id 和 version。",
+            "day_item_not_found": "未找到事项，请 get 查看 item_id 和 version。",
+            "wake_disabled": "自动唤醒未开启或未就绪，请管理员检查开关。",
+            "wake_storage_unavailable": "无法核实预约，请管理员检查记录。请勿重复预约。",
         }
         message = hints.get(code, ERRORS.get(code, result["message"]))
         return {
@@ -214,7 +214,7 @@ def tool_result(kind, result, *, selected=None):
         view.update(total=len(rows), shown=shown, truncated=shown < len(rows))
         if view["truncated"]:
             view["continue"] = (
-                "列表已截断；未展示不等于不存在。当前工具没有翻页参数，请管理员在主动唤醒管理页查看剩余项；不要猜ID/version或重复新增。"
+                "工具不支持翻页。请在主动唤醒管理页查看其余预约，勿因未显示而重复预约。"
             )
 
     def visible_statuses(value):
@@ -230,14 +230,14 @@ def tool_result(kind, result, *, selected=None):
 
     statuses = set(visible_statuses(view))
     meanings = {
-        "scheduled": "scheduled=待执行",
-        "blocked": "blocked=等待条件",
-        "submitted": "submitted=仅Host已入队，不是已回复/送达",
-        "unknown": "unknown=提交结果未知，本次不会因等待或重载而重放；不能认定未发送或为补发重加",
-        "rejected": "rejected=Host明确拒绝",
-        "cancelled": "cancelled=已取消，不撤回已入队任务",
-        "expired": "expired=已错过、不补播",
-        "revoked": "revoked=授权/会话失效",
+        "scheduled": "scheduled=待到点检查",
+        "blocked": "blocked=已到点，待处理",
+        "submitted": "submitted=任务已接收；回复与送达未核实",
+        "unknown": "unknown=提交未确认，请勿重复预约；本次不会自动重试",
+        "rejected": "rejected=提交被拒绝",
+        "cancelled": "cancelled=已取消",
+        "expired": "expired=已过期，不补执行",
+        "revoked": "revoked=聊天或授权已失效",
     }
     relevant = [meaning for status, meaning in meanings.items() if status in statuses]
     return {
@@ -482,7 +482,7 @@ class WakeManagement:
                         self._delete_record_locked(
                             action, target, session, revision, item_id, version
                         )
-                        self._management_operation = "记录已删除；已入队任务不撤回"
+                        self._management_operation = "记录已删除"
                         return {"success": True, "message": self._management_operation}
                     if not self._plan_allowed(target):
                         raise ValueError("private_chat_not_authorized")
@@ -509,17 +509,17 @@ class WakeManagement:
                     label = {
                         "repeat_set": "重复计划已保存",
                         "repeat_pause": "重复计划已暂停",
-                        "repeat_resume": "重复计划从未来继续",
+                        "repeat_resume": "重复计划已启用",
                         "repeat_delete": "重复计划已删除",
-                        "day_add": "今天事项已添加",
-                        "day_update": "今天事项已修改",
-                        "day_cancel": "未来事项已取消；不代表现实已完成",
+                        "day_add": "事项已保存",
+                        "day_update": "事项已修改",
+                        "day_cancel": "事项已取消",
                     }.get(action) or (
-                        "已保存预约"
+                        "单次预约已保存"
                         if action == "set"
-                        else "已取消待执行预约"
+                        else "单次预约已取消"
                         if row and row["status"] == "cancelled"
-                        else "没有待取消预约，状态未改变"
+                        else "没有可取消的预约"
                     )
                     self._management_operation = (
                         label + " · " + resolved["name"] + " · " + local_time(time.time())
@@ -529,9 +529,9 @@ class WakeManagement:
             code = str(exc)
             detail = ERRORS.get(
                 code,
-                "预约存储或会话查询不可用，状态未确认"
+                "暂时无法核实结果，请刷新核对"
                 if isinstance(exc, (OSError, TimeoutError))
-                else "参数或预约索引无效，未覆盖原状态",
+                else "请核对参数或让管理员检查预约记录",
             )
             self._management_operation = "操作未完成：" + detail
             self.ctx.logger.warning("主动唤醒管理：%s", detail)
@@ -561,7 +561,7 @@ class WakeManagement:
                     plans_only = identity["platform"] == "telegram"
                     stream = await self._management_stream(target, group)
                     if epoch != self._management_epoch:
-                        raise ValueError("配置或生命周期已改变，请刷新")
+                        raise ValueError("设置或运行状态已变化，请刷新")
                     # Configuration can change while the Host query is in flight.
                     allowed = (
                         self.config.target.allowed_groups
@@ -610,9 +610,9 @@ class WakeManagement:
                     reason = (
                         "插件或调度已关闭"
                         if not enabled
-                        else "真实会话未就绪"
+                        else "暂时无法确认聊天"
                         if not stream
-                        else "临近计划，短暂避让"
+                        else "临近预约，暂缓基础检查"
                         if near_plan
                         else "活动时段外"
                         if opening > now
@@ -634,7 +634,7 @@ class WakeManagement:
                             + STATUSES.get(last["status"], last["status"])
                         )
                         if last
-                        else "尚无本进程提交记录"
+                        else "暂无可查提交记录"
                     )
                     if row and row["attempted"] and (not last or row["attempted"] > last["at"]):
                         old_outcome = (
@@ -643,7 +643,7 @@ class WakeManagement:
                             else ""
                         )
                         outcome = STATUSES.get(
-                            row.get("last_outcome", old_outcome), "此前预约尝试，旧版未保留结果"
+                            row.get("last_outcome", old_outcome), "旧记录未保存提交结果"
                         )
                         last_text = local_time(row["attempted"]) + " · " + outcome
                     execution_rows = [
@@ -668,7 +668,7 @@ class WakeManagement:
                     latest_execution = max(
                         execution_rows, key=lambda r: r["attempted"], default=None
                     )
-                    planner_state = "尚无计划提交记录"
+                    planner_state = "暂无计划提交记录"
                     if latest_execution:
                         if (
                             latest_execution["attempted"]
@@ -682,18 +682,18 @@ class WakeManagement:
                                     latest_execution.get(
                                         "last_outcome", latest_execution["status"]
                                     ),
-                                    "结果未知",
+                                    "提交结果未记录",
                                 )
                             )
                         planner_state = (
-                            "Planner请求已到达插件Hook · "
+                            "已准备唤醒内容 · "
                             + local_time(latest_execution["planner_requested_at"])
                             if latest_execution.get("planner_requested_at")
-                            else "旧记录显示临时提示已提供，未记录请求时刻"
+                            else "曾提供预约意图，时间未记录"
                             if latest_execution["shown"]
-                            else "Host已入队，尚未观测到Planner请求"
+                            else "尚无唤醒准备记录"
                             if latest_execution["status"] == "submitted"
-                            else "Host结果未知，不自动重放"
+                            else "唤醒准备未确认"
                             if latest_execution["status"] == "unknown"
                             else STATUSES.get(latest_execution["status"], "等待下一轮")
                         )
@@ -788,7 +788,7 @@ class WakeManagement:
                             else "旧会话预约不再适用"
                             if row
                             else "无预约",
-                            "reason": REASONS.get(active_row["block"], "未知阻挡原因")
+                            "reason": REASONS.get(active_row["block"], "原因未识别")
                             if active_row
                             else "—",
                             "earliest": local_time(max(now, earliest))
@@ -803,7 +803,7 @@ class WakeManagement:
                             else get_day(data, target, stream["session"], now),
                             "plan_safety_until": local_time(self._target_guard(data, target))
                             if self._target_guard(data, target) > now
-                            else "已满足60秒安全间距",
+                            else "60秒间隔已满足",
                             "cannot_save": not can_save,
                             "cannot_delete": not self._wake_ready or self._wake_inflight == target,
                             "cannot_cancel": not self._wake_ready

@@ -39,11 +39,13 @@ class VisibleResultTests(unittest.IsolatedAsyncioTestCase):
                 _, empty = await self.call(kind)
                 self.assertEqual(empty["items"], [])
                 result, added = await self.call(kind, "add", at=at, intent="原话题依据")
+                self.assertIn("已保存", result["message"])
                 self.assertNotIn("unknown", self.content(result))
                 self.assertNotIn("submitted=", self.content(result))
-                self.assertNotIn("先get", self.content(result))
+                self.assertNotIn("先 get", self.content(result))
                 selected = added["selected"]
                 self.assertEqual(selected["intent"], "原话题依据")
+                self.assertEqual(selected["status"], "scheduled")
                 self.assertTrue(selected["can_update"])
                 self.assertEqual(added["next_at"], selected["at"])
                 identity = {k: selected[k] for k in ("item_id", "version")}
@@ -54,8 +56,8 @@ class VisibleResultTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(updated["version"], selected["version"])
                 stale, error = await self.call(kind, "cancel", **identity)
                 self.assertFalse(stale["success"])
-                self.assertIn("重新get", error)
-                self.assertIn("不要改为add", error)
+                self.assertIn("重新 get", error)
+                self.assertIn("不要改为 add", error)
                 _, listed = await self.call(kind)
                 identity = {k: listed["items"][0][k] for k in ("item_id", "version")}
                 result, cancelled = await self.call(kind, "cancel", **identity)
@@ -90,7 +92,9 @@ class VisibleResultTests(unittest.IsolatedAsyncioTestCase):
         self.bot._get_wakes().write(data)
         result, history = await self.call("repeat")
         self.assertEqual(history["repeat"]["last"]["status"], "unknown")
-        self.assertIn("不能认定未发送或为补发重加", self.content(result))
+        self.assertEqual(self.content(result).count("提交未确认，请勿重复预约"), 1)
+        self.assertIn("本次不会自动重试", self.content(result))
+        self.assertNotIn("未发送", self.content(result))
         _, deleted = await self.call("repeat", "delete")
         self.assertEqual(deleted["repeat"]["state"], "deleted")
         self.assertEqual(deleted["repeat"]["last"]["status"], "unknown")
@@ -110,12 +114,12 @@ class VisibleResultTests(unittest.IsolatedAsyncioTestCase):
             (
                 "wake",
                 dict(action="add", at="10分钟后", intent="依据", item_id="old"),
-                "新增add不填",
+                "add 不填 item_id 或 version",
             ),
             (
                 "dayplan",
                 dict(action="add", at="23:00", intent="依据", version="old"),
-                "新增add不填",
+                "add 不填 item_id 或 version",
             ),
             (
                 "repeat",
@@ -138,18 +142,23 @@ class VisibleResultTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(added["truncated"])
         self.assertEqual(added["total"], 26)
         self.assertLess(added["shown"], added["total"])
-        self.assertIn("没有翻页参数", added["continue"])
+        self.assertIn("不支持翻页", added["continue"])
         self.assertIn("管理页", added["continue"])
         identity = {k: selected[k] for k in ("item_id", "version")}
         _, updated = await self.call("wake", "update", **identity, intent="列表外目标")
         self.assertEqual(updated["selected"]["item_id"], selected["item_id"])
         self.assertEqual(updated["selected"]["intent"], "列表外目标")
         data = self.bot._get_wakes().read()
-        data["slots"]["friend"].update(status="submitted", task="secret-task", attempted=NOW)
+        data["slots"]["friend"].update(
+            status="submitted", task="secret-task", attempted=NOW, planner_requested_at=NOW
+        )
         self.bot._get_wakes().write(data)
         result, listed = await self.call("wake")
         self.assertEqual(listed["items"][0]["status"], "submitted")
-        self.assertIn("仅Host已入队，不是已回复/送达", self.content(result))
+        self.assertEqual(listed["items"][0]["observation"], "已准备唤醒内容")
+        self.assertIn("任务已接收；回复与送达未核实", self.content(result))
+        self.assertNotIn("Host", self.content(result))
+        self.assertNotIn("Hook", self.content(result))
         self.assertFalse(listed["items"][0]["can_update"])
 
 

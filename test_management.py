@@ -239,7 +239,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         await self.reserve()
         overview = await self.bot.wake_overview()
         base = next(r for r in overview["base"] if r["kind"] == "私聊" and "friend" in r["chat"])
-        self.assertEqual(base["state"], "临近计划，短暂避让")
+        self.assertEqual(base["state"], "临近预约，暂缓基础检查")
         self.assertNotEqual(base["next"], "单次预约待执行，基础唤醒暂停")
         row = await self.selected()
         it = row["singles"][0]
@@ -262,14 +262,14 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.bot.ctx.maisaka.proactive.trigger.return_value = {}
         await self.due()
         row = await self.selected()
-        self.assertEqual(row["status"], "提交结果未知")
+        self.assertEqual(row["status"], "提交未确认")
         self.assertTrue(row["cannot_cancel"])
         with self.assertRaises(ValueError):
             await self.save(row, intent="不能重试旧时刻")
         attempted = self.rows()["friend"]["attempted"]
         await self.save(at=iso(NOW + 120), timezone="UTC", intent="明确新预约")
         self.assertEqual(self.rows()["friend"]["attempted"], attempted)
-        self.assertIn("未知", (await self.selected())["last"])
+        self.assertIn("提交未确认", (await self.selected())["last"])
         await self.due(119)
         self.bot.ctx.maisaka.proactive.trigger.assert_awaited_once()
         await self.due(120)
@@ -403,8 +403,8 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.bot._submission_results = {}
         self.bot._wakes = None
         fresh = await self.selected()
-        self.assertEqual(fresh["status"], "待唤醒")
-        self.assertIn("宿主已拒绝", fresh["last"])
+        self.assertEqual(fresh["status"], "待到点检查")
+        self.assertIn("提交被拒绝", fresh["last"])
         self.assertEqual(self.rows()["friend"]["attempted"], NOW + 60)
 
     async def test_plan_admission_outside_default_activity_hours_keeps_actual_due(

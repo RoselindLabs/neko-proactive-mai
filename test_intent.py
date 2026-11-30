@@ -200,6 +200,7 @@ class LifeIntentTests(unittest.IsolatedAsyncioTestCase):
         for sid, expected in [("group-chat", "群聊手动"), ("private-chat", "私聊手动")]:
             result = await self.bot.cmd_trigger(stream_id=sid)
             self.assertTrue(result[0])
+            self.assertEqual(result[1], "唤醒任务已接收")
             self.assertEqual(
                 self.bot.ctx.maisaka.proactive.trigger.call_args.kwargs["intent"],
                 expected,
@@ -284,7 +285,8 @@ class LifeIntentTests(unittest.IsolatedAsyncioTestCase):
         self.bot._states = {(False, "target"): self.state}
         self.bot.ctx.maisaka.proactive.trigger.return_value = {"success": False}
         self.assertEqual(
-            await self.bot.cmd_trigger(stream_id="chat"), (False, "主动发言失败", True)
+            await self.bot.cmd_trigger(stream_id="chat"),
+            (False, "未确认任务已接收，请先查看状态", True),
         )
 
     async def test_revocation_during_life_query_prevents_host_dispatch(self):

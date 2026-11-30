@@ -2,6 +2,11 @@
 
 MaiBot 主动聊天调度插件，插件 ID 为 `neko.proactive`。
 
+## 2.10.7 · 预约状态文案
+
+- 工具和管理页区分预约已保存、到点待处理、任务已接收和唤醒内容已准备。到点后由麦麦决定是否回复；提交未确认时请勿重复预约。
+- 精简三项计划工具的说明、操作结果和到点时的意图提示，保留预约 ID、版本、时间和原意图。调度、授权和提交规则沿用 2.10.6。
+
 ## 2.10.6 · 计划放行与同轮意图
 
 - 到点遇到60秒安全间距时，按该目标和全局间距的实际结束时刻再查。单次优先、日程跨天截止、重复轮次上限和错过不补播保持。
@@ -113,7 +118,7 @@ B站0.10.0的独立感想和分享缘由作为本次聊天的可选素材，优�
 
 修复计划提交跨Host RPC持有预约锁、并行Planner Hook等待同一锁的时序风险：先持久unknown/下一轮，再释放锁调用Host，以in-flight标记串行；Hook可按真实session、不透明wake ID和Host任务号绑定尚未回执的unknown记录，临时意图只注入一次。回执后重新读索引，仅更新对应occurrence，不覆盖Hook的shown/请求观测或其他目标管理写入。正在提交的同目标修改会明确拒绝；取消/崩溃仍保留unknown，不自动重放。
 
-页面区分“Host已入队，尚未观测到Planner请求”与“Planner请求已到达插件Hook”；后者只证明请求前Hook经过，不证明模型完成、发言或QQ送达。旧shown=true但无观测时刻只显示旧提示已提供，不补造实际开始/未回复记录。Host enqueue会投递内部proactive队列并恢复WAIT，消费者仍可能等待当前运行轮结束；入队不是同步执行或闹钟保证。
+页面分别显示任务接收结果与请求准备记录，回复与送达均未核实。旧 shown=true 但无观测时刻时，只显示曾提供预约意图。宿主接收后仍可能等当前轮结束，准备请求也不代表已发出请求。
 
 2.6.0下文中计划沿用基础时段/最小间隔/静默的规则已由本节取代；原基础周期自身数值和规则不变。标准发布器现已由父仓支持本插件根webui.html安全白名单，本版继续仅用标准更新入口，不手工上传。
 
@@ -127,7 +132,7 @@ B站0.10.0的独立感想和分享缘由作为本次聊天的可选素材，优�
 
 - `neko_proactive_wake(action="get"|"add"|"update"|"cancel", at?, intent?, item_id?, version?)`管理当前私聊多条单次预约，时间用简单北京时间；intent为1～240字依据，新增不覆盖其他条目，修改/取消带ID和当前版本。
 - `neko_proactive_repeat(action="get"|"set"|"pause"|"resume"|"delete", interval_minutes?, local_time?, intent?)`管理唯一重复计划。interval_minutes为1～10080整数分钟，或local_time为每天北京时间HH:MM；修改已有计划可省略沿用字段，只改意图不移动锚点。修改暂停计划不自动恢复，resume才继续。
-- 两个工具没有目标参数，只消费Host可信当前私聊上下文、当前名单及新鲜session。deferred/tool_search与已发现工具Schema使用SDK注册的同一主描述，现行目录文案见2.10.5；不加常驻system prompt、不改Planner/Replyer模板、宿主人设、群私意图。
+- 两个工具没有目标参数，只消费Host可信当前私聊上下文、当前名单及新鲜session。deferred/tool_search与已发现工具Schema使用SDK注册的同一主描述，现行文案见2.10.7；不加常驻system prompt、不改Planner/Replyer模板、宿主人设、群私意图。
 
 ### 调度与每轮持久边界
 
@@ -212,7 +217,7 @@ Life已退役时保持`life.enabled=false`，普通群私意图、概率、时�
 [plugin]
 enabled = false
 config_version = "2.0.0"
-version = "2.10.6"
+version = "2.10.7"
 
 [scheduler]
 enabled = true

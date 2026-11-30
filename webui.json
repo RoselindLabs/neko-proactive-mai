@@ -3,12 +3,12 @@
   "required_capabilities": ["custom_pages"],
   "workspace_title": "主动唤醒",
   "pages": [{
-    "id": "manage", "title": "主动唤醒管理", "description": "查看联系节奏，管理单次、重复与今天关注的少量事项。",
+    "id": "manage", "title": "主动唤醒管理", "description": "管理单次预约、重复计划和今天日程。",
     "placement": "sidebar", "icon": "list", "mode": "custom", "entry": "webui.html", "layout": "document",
     "queries": {"overview": {"api": "wake_overview", "parameters": {}}},
     "actions": {
       "save": {
-        "api": "wake_edit", "confirmation": "保存或继续当前选中的私聊计划？保留已有防重间隔，到点仍由Planner判断。",
+        "api": "wake_edit", "confirmation": "确认保存或继续所选私聊的计划？",
         "parameters": {
           "action": {"type": "string", "required": true, "choices": ["single_save", "repeat_set", "repeat_resume", "day_add", "day_update"]},
           "target": {"type": "string", "required": true, "max_length": 128},
@@ -22,7 +22,7 @@
         }
       },
       "cancel": {
-        "api": "wake_edit", "confirmation": "确认取消、暂停或删除所选计划？已接收任务不会撤回，未知结果不会重放。",
+        "api": "wake_edit", "confirmation": "确认取消、暂停或删除所选项？已接收的任务不会撤回。",
         "parameters": {
           "action": {"type": "string", "required": true, "choices": ["single_cancel", "single_delete", "repeat_pause", "repeat_delete", "day_cancel", "day_delete"]},
           "target": {"type": "string", "required": true, "max_length": 128},

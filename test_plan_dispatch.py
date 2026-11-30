@@ -218,7 +218,8 @@ class PlanDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.clock_mock.return_value = NOW + 300
         await self.bot._run_wakes()
         selected = await self.selected()
-        self.assertIn("尚未观测", selected["planner_state"])
+        self.assertIn("任务已接收", selected["last"])
+        self.assertEqual(selected["planner_state"], "尚无唤醒准备记录")
         self.assertNotIn("已执行", selected["planner_state"])
         self.assertFalse(self.records()[1]["shown"])
 

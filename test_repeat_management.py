@@ -17,14 +17,17 @@ class RepeatManagementTests(unittest.IsolatedAsyncioTestCase):
     def test_management_copy_explains_pause_recovery_without_changing_schedule(self):
         document = Path(__file__).with_name("webui.html").read_text(encoding="utf-8")
         for wording in (
-            "单次预约不会暂停基础唤醒",
-            "重复计划与基础周期并行",
-            "只有临近计划时短暂避让",
-            "日程只能安排今天",
-            "当前唤醒方式",
+            "QQ 预约不暂停基础检查",
+            "临近预约或提交间隔未到时，暂缓基础检查",
+            "只安排今天至少1分钟后的事项",
+            "暂时无法确认聊天，稍后再查",
+            "回复与送达未核实",
+            "提交未确认，请勿重复预约；本次不会自动重试",
         ):
             self.assertIn(wording, document)
         self.assertNotIn("由预约接管", document)
+        self.assertNotIn("blocked:'等待安全间距'", document)
+        self.assertNotIn("Hook", document)
 
     async def edit(self, action, row=None, **fields):
         row = await self.selected() if row is None else row
@@ -141,7 +144,7 @@ class RepeatManagementTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(action=action):
                 result = await self.edit("repeat_" + action)
                 self.assertFalse(result["success"])
-                self.assertIn("已撤权失效", result["message"])
+                self.assertIn("已失效，不能暂停或继续", result["message"])
                 result = await self.bot.private_repeat(action, _host_context=self.host)
                 self.assertEqual(result["error"], "repeat_revoked")
                 self.assertEqual(store.path.read_bytes(), raw)

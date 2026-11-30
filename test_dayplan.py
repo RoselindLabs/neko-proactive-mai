@@ -692,14 +692,14 @@ class DayplanTests(unittest.IsolatedAsyncioTestCase):
                 raw = self.bot._get_wakes().path.read_bytes()
                 snapshot = await self.bot.wake_overview()
                 private = next(row for row in snapshot["base"] if row["target"] == "friend")
-                self.assertEqual(private["last"], local_time(NOW + 7200) + " · 宿主已入队")
+                self.assertEqual(private["last"], local_time(NOW + 7200) + " · 任务已接收")
                 self.assertEqual(raw, self.bot._get_wakes().path.read_bytes())
         self.bot._record_submission(
             self.bot._states[(False, "friend")], "rejected", "regular", NOW + 7300
         )
         snapshot = await self.bot.wake_overview()
         private = next(row for row in snapshot["base"] if row["target"] == "friend")
-        self.assertEqual(private["last"], local_time(NOW + 7300) + " · 宿主已拒绝")
+        self.assertEqual(private["last"], local_time(NOW + 7300) + " · 提交被拒绝")
 
     async def test_unknown_batches_retained_across_days_and_capacity_refuses_without_discard(self):
         self.result = None
@@ -720,7 +720,7 @@ class DayplanTests(unittest.IsolatedAsyncioTestCase):
             "add", at=iso(NOW + 173100), timezone="UTC", intent="不能清除未知来腾空间"
         )
         self.assertFalse(response["success"])
-        self.assertIn("未知", response["message"])
+        self.assertIn("未确认", response["message"])
         self.assertEqual(raw, self.bot._get_wakes().path.read_bytes())
 
     async def test_corrupt_batch_capacity_and_oversized_storage_remain_fail_closed(self):

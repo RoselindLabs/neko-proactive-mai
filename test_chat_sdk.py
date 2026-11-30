@@ -80,7 +80,7 @@ class ChatSDKTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(snapshot["base"]), 3)
         self.assertEqual(len(snapshot["reservations"]), 1)
         self.assertEqual({r["kind"] for r in snapshot["base"]}, {"群聊", "私聊"})
-        self.assertTrue(all(row["state"] != "真实会话未就绪" for row in snapshot["base"]))
+        self.assertTrue(all(row["state"] != "暂时无法确认聊天" for row in snapshot["base"]))
         self.assertTrue(any("合成群g1" in row["chat"] for row in snapshot["base"]))
         self.assertIn("合成好友", snapshot["reservations"][0]["chat"])
         self.assertFalse(self.bot._get_wakes().path.exists())
@@ -97,7 +97,7 @@ class ChatSDKTests(unittest.IsolatedAsyncioTestCase):
             **self.identity(selected), at=iso(NOW + 120), timezone="UTC", intent="合成前文依据"
         )
         row = await self.selected()
-        self.assertEqual(row["status"], "待唤醒")
+        self.assertEqual(row["status"], "待到点检查")
         self.assertTrue(self.bot._wake_event.is_set())
         self.assertEqual(self.bot._next_regular_at, NOW + 1800)
         it = row["singles"][0]
@@ -156,7 +156,7 @@ class ChatSDKTests(unittest.IsolatedAsyncioTestCase):
             snapshot = await self.bot.wake_overview()
             self.assertEqual(len(snapshot["base"]), 3)
             self.assertEqual(snapshot["reservations"], [])
-            self.assertTrue(all(row["state"] == "真实会话未就绪" for row in snapshot["base"]))
+            self.assertTrue(all(row["state"] == "暂时无法确认聊天" for row in snapshot["base"]))
             self.assertFalse(self.bot._get_wakes().path.exists())
 
     async def test_real_context_write_rechecks_account_session_and_whitelist_and_keeps_cas(self):

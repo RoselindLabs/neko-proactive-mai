@@ -240,31 +240,31 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
 
     @Tool(
         "neko_proactive_wake",
-        description="在当前授权私聊预约一次定时唤醒。",
+        description="在当前授权私聊预约一次唤醒。",
         parameters=[
             ToolParameterInfo(
                 name="action",
-                description="已有预约先用get查看；add新增一条，必填at和intent，不覆盖其他预约；update仅修改未来未尝试项；cancel仅取消待执行项",
+                description="get查看；add新增，不覆盖其他预约；update修改未到点且未提交的预约；cancel取消待处理的预约",
                 enum_values=["get", "add", "update", "cancel"],
             ),
             ToolParameterInfo(
                 name="at",
-                description="北京时间，未来1分钟至7天；可填10分钟后、HH:MM、明天09:00或日期时间。HH:MM只指今天，过时不顺延。add必填，update省略保留原时刻",
+                description="北京时间，未来1分钟至7天。可填10分钟后、21:30、明天09:00或日期时间；只填时分指今天。add必填，update省略保留",
                 required=False,
             ),
             ToolParameterInfo(
                 name="intent",
-                description="1～240字话题与依据；add必填，update省略保留",
+                description="1～240字的话题或依据。add必填，update省略保留",
                 required=False,
             ),
             ToolParameterInfo(
                 name="item_id",
-                description="get返回的完整预约ID，update/cancel必填；add不填",
+                description="get返回的完整预约ID；update/cancel必填，add不填",
                 required=False,
             ),
             ToolParameterInfo(
                 name="version",
-                description="get返回的该条预约版本，update/cancel必填；add不填",
+                description="get返回的该条预约版本；update/cancel必填，add不填",
                 required=False,
             ),
         ],
@@ -314,11 +314,11 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                         "wake": row,
                         "items": view,
                         "message": {
-                            "get": "当前单次预约列表",
-                            "set": "单次预约已新增",
-                            "add": "单次预约已新增",
-                            "update": "这条单次预约已修改",
-                            "cancel": "这条单次预约已取消",
+                            "get": "单次预约",
+                            "set": "单次预约已保存",
+                            "add": "单次预约已保存",
+                            "update": "单次预约已修改",
+                            "cancel": "单次预约已取消",
                         }[action],
                         "next_at": next((r["at"] for r in rows if r["status"] in PENDING), None),
                     },
@@ -334,35 +334,33 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     "error": str(exc)
                     if isinstance(exc, ValueError)
                     else "wake_storage_unavailable",
-                    "message": ERRORS.get(
-                        str(exc), "单次预约未完成，请核对当前私聊、北京时间和依据"
-                    ),
+                    "message": ERRORS.get(str(exc), "操作未完成，请核对预约参数"),
                 },
             )
 
     @Tool(
         "neko_proactive_repeat",
-        description="重复预约：在当前授权私聊每天定时或按固定间隔（如每隔N天）唤醒麦麦。",
+        description="重复预约：在当前授权私聊每天定时或按固定间隔唤醒（如每隔N天）。",
         parameters=[
             ToolParameterInfo(
                 name="action",
-                description="每个私聊只有一份重复计划，已有计划先用get查看；set设置或修改，省略字段保留，暂停状态不变；pause暂停；resume继续；delete删除",
+                description="每个私聊一份。get查看；set新建或修改（省略项不变，暂停不解除）；pause暂停；resume继续；delete删除",
                 enum_values=["get", "set", "pause", "resume", "delete"],
             ),
             ToolParameterInfo(
                 name="interval_minutes",
-                description="固定间隔1～10080分钟：每5分钟填5，每2小时填120，每隔2天填2880；首次set与local_time二选一",
+                description="固定间隔1～10080分钟：5分钟填5，2小时填120，2天填2880；与local_time二选一",
                 param_type=ToolParamType.INTEGER,
                 required=False,
             ),
             ToolParameterInfo(
                 name="local_time",
-                description="每天北京时间HH:MM，例如21:00；不支持指定星期或每月。首次set与interval_minutes二选一，不能同时填",
+                description="每天北京时间HH:MM，如21:00；与interval_minutes二选一，不支持按星期或月份",
                 required=False,
             ),
             ToolParameterInfo(
                 name="intent",
-                description="1～240字话题/依据；首次set必填，修改省略保留；不是预写正文",
+                description="1～240字的话题或依据，不是预写的回复。首次set必填，修改省略保留",
                 required=False,
             ),
         ],
@@ -397,7 +395,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
             probe = await self._repeat_identity(kwargs)
             if not probe:
                 return tool_result(
-                    "repeat", {"success": False, "message": "当前没有可用的已授权私聊上下文"}
+                    "repeat", {"success": False, "message": "暂时无法确认当前授权私聊"}
                 )
             target, session = probe
             try:
@@ -421,11 +419,11 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     {
                         "success": True,
                         "message": {
-                            "get": "当前重复联系节奏",
+                            "get": "重复计划",
                             "set": "重复计划已保存",
                             "pause": "重复计划已暂停",
-                            "resume": "重复计划从未来继续",
-                            "delete": "重复计划已删除，保留已有防重间隔",
+                            "resume": "重复计划已启用",
+                            "delete": "重复计划已删除",
                         }[action],
                         "repeat": plan,
                         "next_at": current["at"]
@@ -441,9 +439,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     "repeat",
                     {
                         "success": False,
-                        "message": ERRORS.get(
-                            str(exc), "重复计划未保存，请检查间隔、北京时间和意图"
-                        ),
+                        "message": ERRORS.get(str(exc), "操作未完成，请核对重复计划的参数"),
                         "error": str(exc)
                         if isinstance(exc, ValueError)
                         else "wake_storage_unavailable",
@@ -501,31 +497,31 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
 
     @Tool(
         "neko_proactive_dayplan",
-        description="在当前授权的QQ私聊安排今天稍后要关注的话题或事项。",
+        description="在当前授权的 QQ 私聊安排今天稍后关注的事。",
         parameters=[
             ToolParameterInfo(
                 name="action",
-                description="已有日程先用get查看；add新增，必填at和intent，每天最多6项；update修改、cancel取消，均仅限未来未尝试项",
+                description="get查看；add新增，每天最多6项；update修改、cancel取消，只能操作未到点且未提交的事项",
                 enum_values=["get", "add", "update", "cancel"],
             ),
             ToolParameterInfo(
                 name="at",
-                description="今天北京时间HH:MM，如21:30；至少1分钟后，过时不顺延，不能设置明天或以后。add必填，update省略保留",
+                description="今天北京时间HH:MM，如21:30；至少1分钟后，不能设置明天或以后。add必填，update省略保留",
                 required=False,
             ),
             ToolParameterInfo(
                 name="intent",
-                description="1～240字事项及依据；add必填，update省略保留；计划不代表已做过",
+                description="1～240字的事项和依据。add必填，update省略保留；计划不代表已做过",
                 required=False,
             ),
             ToolParameterInfo(
                 name="item_id",
-                description="get返回的完整事项ID，update/cancel必填；add不填",
+                description="get返回的完整事项ID；update/cancel必填，add不填",
                 required=False,
             ),
             ToolParameterInfo(
                 name="version",
-                description="该item_id当前版本，update/cancel必填；变化后重新get；add不填",
+                description="get返回的该事项版本；update/cancel必填，add不填",
                 required=False,
             ),
         ],
@@ -592,10 +588,10 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     {
                         "success": True,
                         "message": {
-                            "get": "今天日程，留空也正常",
-                            "add": "当天事项已添加",
-                            "update": "当天事项已修改",
-                            "cancel": "当天事项已取消",
+                            "get": "今天日程",
+                            "add": "事项已保存",
+                            "update": "事项已修改",
+                            "cancel": "事项已取消",
                         }[action],
                         "dayplan": result,
                     },
@@ -606,9 +602,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                 "dayplan",
                 {
                     "success": False,
-                    "message": ERRORS.get(
-                        str(exc), "当天事项未完成，请核对今天的北京时间、依据和版本"
-                    ),
+                    "message": ERRORS.get(str(exc), "操作未完成，请核对日程参数"),
                     "error": str(exc)
                     if isinstance(exc, ValueError)
                     else "wake_storage_unavailable",
@@ -1563,7 +1557,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                             "parts": [
                                 {
                                     "type": "text",
-                                    "text": "本轮私聊自主预约意图（不是用户的新消息）："
+                                    "text": "到点的私聊预约（不是用户的新消息）："
                                     + json.dumps(
                                         {
                                             "session_id": scope,
@@ -1575,7 +1569,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                                         },
                                         ensure_ascii=False,
                                     )
-                                    + "。结合最新上下文判断意图是否过时；可不发言，不承诺提醒已送达。",
+                                    + "。结合当前聊天判断是否还合适，可以不回复。不要把预约说成提醒已送达。",
                                 }
                             ],
                         }
@@ -1789,7 +1783,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
 
     @Command(
         "lonelymai_trigger",
-        description="手动请求主动聊天，不保证发言；检查目标授权但不走自动时段/概率/冷却",
+        description="手动唤醒当前授权的 QQ 聊天，不受自动检查条件限制。",
         pattern=r"^/saymai$",
     )
     async def cmd_trigger(self, stream_id: str = "", **kwargs):
@@ -1802,9 +1796,9 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
 
         success = await self._do_proactive_chat(state, state.target_id)
         if success:
-            return True, "已触发主动发言", True
+            return True, "唤醒任务已接收", True
         else:
-            return False, "主动发言失败", True
+            return False, "未确认任务已接收，请先查看状态", True
 
 
 def create_plugin():
