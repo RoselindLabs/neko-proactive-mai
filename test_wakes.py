@@ -455,7 +455,6 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         await self.bot._init_target_streams()
         self.bot._check_and_trigger = AsyncMock()
         self.bot._run_wakes = AsyncMock()
-        self.bot._next_sleep_seconds = lambda: 3600
         self.bot._wake_delay = lambda: 3600
         running = asyncio.create_task(self.bot._schedule_loop())
         try:

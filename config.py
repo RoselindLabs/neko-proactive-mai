@@ -25,7 +25,7 @@ PRIVATE_PROACTIVE_INTENT = (
 class PluginSection(PluginConfigBase):
     enabled: bool = Field(default=True, description="是否启用插件")
     config_version: str = Field(default="2.0.0", description="配置文件版本号")
-    version: str = Field(default="2.10.7", description="插件版本，由维护流程更新，无需手改")
+    version: str = Field(default="2.11.0", description="插件版本，由维护流程更新，无需手改")
 
 
 class SchedulerSection(PluginConfigBase):
@@ -43,12 +43,29 @@ class SchedulerSection(PluginConfigBase):
         default="23:00",
         description="自动检查的每日结束时间HH:MM，按服务器本地时间；与开始相同不是全天",
     )
-    check_interval: int = Field(
-        default=30, description="每轮检查完成后等待的分钟数，不是固定发言间隔；初次启动可立即检查"
+    group_check_interval: int = Field(
+        default=120,
+        ge=1,
+        description="每轮群聊自动检查结束后等待多久。值越大，麦麦越少主动找群友聊天。",
+        json_schema_extra={"label": "检查间隔（分钟）", "group": "QQ 群聊"},
     )
-    jitter: int = Field(
+    group_jitter: int = Field(
+        default=10,
+        ge=0,
+        description="每轮随机加减的分钟数。120 配 10，检查间隔为 110～130 分钟。",
+        json_schema_extra={"label": "随机浮动（分钟）", "group": "QQ 群聊"},
+    )
+    private_check_interval: int = Field(
+        default=45,
+        ge=1,
+        description="只调 QQ 私聊自动找话题的节奏；预约仍按原计划。",
+        json_schema_extra={"label": "检查间隔（分钟）", "group": "QQ 私聊"},
+    )
+    private_jitter: int = Field(
         default=5,
-        description="检查等待随机±多少分钟；45配5表示40～50分钟，最短等1分钟，不延迟已生成正文",
+        ge=0,
+        description="每轮随机加减的分钟数。45 配 5，检查间隔为 40～50 分钟。",
+        json_schema_extra={"label": "随机浮动（分钟）", "group": "QQ 私聊"},
     )
     probability: float = Field(
         default=0.2,
@@ -62,6 +79,11 @@ class SchedulerSection(PluginConfigBase):
         default=15,
         description="距最近真人消息至少静默多少分钟，0为不要求；只管本插件自动检查，不限制其他插件",
     )
+
+    def cadence_for(self, is_group: bool) -> tuple[int, int]:
+        if is_group:
+            return self.group_check_interval, self.group_jitter
+        return self.private_check_interval, self.private_jitter
 
 
 class TargetSection(PluginConfigBase):

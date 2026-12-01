@@ -2,6 +2,11 @@
 
 MaiBot 主动聊天调度插件，插件 ID 为 `neko.proactive`。
 
+## 2.11.0 · 群聊、私聊分开设检查间隔
+
+- 在「插件管理 → Neko Proactive Mai → 配置」的调度设置，QQ 群聊默认每 **120±10 分钟**、QQ 私聊每 **45±5 分钟**检查一次。两边各有自己的间隔和随机浮动，直接替代原共用的 `check_interval` 和 `jitter`。管理员保存新设置即可使用。
+- 各自的下次基础检查在「主动唤醒管理 → 全部聊天状态」可见。保存只重排变化一侧的检查节奏；时段、概率、冷却和静默仍使用现有设置。预约、重复计划、今天日程与 `/saymai` 沿原规则。Telegram 私聊仍仅支持预约和重复计划。
+
 ## 2.10.7 · 预约状态文案
 
 - 工具和管理页区分预约已保存、到点待处理、任务已接收和唤醒内容已准备。到点后由麦麦决定是否回复；提交未确认时请勿重复预约。
@@ -217,14 +222,16 @@ Life已退役时保持`life.enabled=false`，普通群私意图、概率、时�
 [plugin]
 enabled = false
 config_version = "2.0.0"
-version = "2.10.7"
+version = "2.11.0"
 
 [scheduler]
 enabled = true
 start_time = "08:00"        # 每日开始时间
 end_time = "23:00"          # 每日结束时间
-check_interval = 30          # 检查间隔（分钟）
-jitter = 3                   # 间隔波动（分钟）
+group_check_interval = 120  # QQ 群聊检查间隔（分钟）
+group_jitter = 10           # QQ 群聊随机浮动（分钟）
+private_check_interval = 45 # QQ 私聊检查间隔（分钟）
+private_jitter = 5          # QQ 私聊随机浮动（分钟）
 probability = 0.7            # 触发概率 0~1
 min_interval_between_chats = 60  # 两次主动最小间隔（分钟）
 isolation_time = 0           # 距上次真人消息至少静默分钟数
@@ -255,7 +262,7 @@ reason = "attention_proactive"         # 触发原因标识
 
 ### 调度参数的边界
 
-- `check_interval`是一轮检查完成后的等待分钟数，`jitter`对等待随机加减分钟，不是生成正文后延迟发送；如45±5，通常等40～50分钟。启动后可立即检查，最短等待1分钟。
+- 检查间隔是一轮自动检查完成后的等待分钟数；群聊用 `group_check_interval` 和 `group_jitter`，私聊用 `private_check_interval` 和 `private_jitter`。例如 45±5 是 40～50 分钟内再次检查。启动后可立即检查，最短等待 1 分钟。
 - `probability`是每个目标符合时段/冷却/静默条件后的提交概率，不是QQ发送概率；`min_interval_between_chats`从本插件上次自动任务被宿主接受起算，不按QQ投递或其他插件发言计时。冷却仅内存，完整重载/重启不保证续接。
 - `isolation_time=0`表示不要求真人静默，不证明群里冷场。活动时段按服务器进程本地时间，支持跨午夜，开始结束相同不是全天。
 - 所有上述条件只管本插件自动检查，不是其他插件的全局限流/白名单。B站只提供候选，因此仍受这里的自动条件及B站侧日额度/间隔共同约束；别的插件直接唤醒/发送另走自己的规则。

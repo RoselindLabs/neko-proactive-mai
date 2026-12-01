@@ -5,7 +5,7 @@ import copy
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from test_wakes import NOW, iso, mod
 import test_wakes as fixtures
@@ -49,7 +49,9 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.bot.ctx.chat.get_stream_by_user_id.side_effect = private
         self.bot.ctx.chat.get_stream_by_group_id.side_effect = group
         self.bot._scheduler_task = Mock(done=Mock(return_value=False))
-        self.bot._next_regular_at = NOW + 1800
+        for kind in (True, False):
+            cadence = self.bot.config.scheduler.cadence_for(kind)
+            self.bot._regular_deadlines[kind] = mod.RegularCheckDeadline(cadence, 1800, NOW + 1800)
         self.bot._next_pass_at = NOW + 1800
         self.bot._scheduler_phase = "waiting"
         self.bot._states[(True, "group")] = mod.ChatStreamState(
@@ -116,7 +118,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         result = await self.save(at=iso(NOW + 120), timezone="UTC", intent="有依据的新话头")
         self.assertTrue(result["success"])
         self.assertTrue(self.bot._wake_event.is_set())
-        self.assertEqual(self.bot._next_regular_at, NOW + 1800)
+        self.assertEqual(self.bot._next_regular_at(False), NOW + 1800)
         self.assertEqual((await self.tool())["wake"]["intent"], "有依据的新话头")
         await self.save(intent="只改意图")
         self.assertEqual(self.rows()["friend"]["due"], NOW + 120)
@@ -341,13 +343,14 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_actual_single_scheduler_deadlines_exposed_not_read_time_plus_interval(self):
         self.bot._scheduler_task = None
-        self.bot._next_sleep_seconds = lambda: 3600
+        self.bot._regular_deadlines.clear()
+        self.bot.config.scheduler.private_jitter = 0
         loop = asyncio.create_task(self.bot._schedule_loop())
         self.bot._scheduler_task = loop
         try:
             for _ in range(30):
                 await asyncio.sleep(0)
-            deadline = self.bot._next_regular_at
+            deadline = self.bot._next_regular_at(False)
             self.assertIsNotNone(deadline)
             self.clock_mock.return_value = NOW + 20
             snapshot = await self.bot.wake_overview()
@@ -355,15 +358,68 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
                 snapshot["deadline"],
                 mod.datetime.fromtimestamp(deadline).astimezone().isoformat(timespec="seconds"),
             )
-            self.assertNotIn(iso(NOW + 3620), snapshot["deadline"])
+            self.assertEqual(deadline, NOW + 45 * 60)
             before = deadline
             await self.save(at=iso(NOW + 120), timezone="UTC", intent="依据")
             for _ in range(30):
                 await asyncio.sleep(0)
-            self.assertEqual(self.bot._next_regular_at, before)
+            self.assertEqual(self.bot._next_regular_at(False), before)
             self.assertLess(self.bot._next_pass_at, before)
         finally:
             await self.bot.on_unload()
+
+    async def test_scheduler_checks_each_scope_on_its_own_deadline_and_rearms_only_edited_scope(
+        self,
+    ):
+        self.bot._regular_deadlines.clear()
+        self.bot._check_and_trigger = AsyncMock()
+        self.bot._run_wakes = AsyncMock()
+        monotonic = Mock(return_value=100)
+        batches = []
+        snapshots = []
+        times = iter((50, 100, 130))
+
+        async def advance():
+            batches.append(
+                [call.args[0].is_group for call in self.bot._check_and_trigger.await_args_list]
+            )
+            self.bot._check_and_trigger.reset_mock()
+            snapshots.append(await self.bot.wake_overview())
+            next_minute = next(times, None)
+            if next_minute is None:
+                raise asyncio.CancelledError
+            monotonic.return_value = 100 + next_minute * 60
+            self.clock_mock.return_value = NOW + next_minute * 60
+
+        with (
+            patch.object(mod, "time", Mock(time=self.clock_mock, monotonic=monotonic)),
+            patch.object(mod.random, "randint", side_effect=lambda low, high: high) as jitter,
+            patch.object(self.bot._wake_event, "wait", side_effect=advance),
+        ):
+            await self.bot._schedule_loop()
+            self.assertEqual(
+                batches, [[True, False, False], [False, False], [False, False], [True]]
+            )
+            self.assertCountEqual(
+                [call.args for call in jitter.call_args_list[:2]], [(-5, 5), (-10, 10)]
+            )
+            group, private = snapshots[0]["base"][:2]
+            self.assertIn("120±10", group["rules"])
+            self.assertIn("45±5", private["rules"])
+            self.assertEqual(
+                group["next"],
+                mod.datetime.fromtimestamp(NOW + 130 * 60)
+                .astimezone()
+                .isoformat(timespec="seconds"),
+            )
+            self.assertEqual(private["next"], snapshots[0]["deadline"])
+
+            unchanged = self.bot._regular_deadlines[False]
+            self.bot.config.scheduler.group_check_interval = 180
+            await self.bot._schedule_loop()
+            self.assertEqual(batches[-1], [])
+            self.assertEqual(self.bot._regular_deadlines[False], unchanged)
+            self.assertEqual(self.bot._next_regular_at(True), NOW + (130 + 190) * 60)
 
     async def test_unload_denies_new_writes_and_config_epoch_prevents_stale_read(self):
         row = await self.selected()

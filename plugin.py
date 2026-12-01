@@ -12,7 +12,7 @@ import random
 import time
 import json
 from datetime import datetime, time as datetime_time
-from typing import Dict, Optional, Tuple
+from typing import Dict, NamedTuple, Optional, Tuple
 
 from maibot_sdk import API, Command, HookHandler, MaiBotPlugin, Tool
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder, ToolParameterInfo, ToolParamType
@@ -65,6 +65,12 @@ class ChatStreamState:
         self.last_proactive_time: float = 0.0
 
 
+class RegularCheckDeadline(NamedTuple):
+    cadence: Tuple[int, int]
+    monotonic_at: float
+    wall_at: Optional[float]
+
+
 # ==================== 插件主类 ====================
 
 
@@ -82,7 +88,7 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
         self._wake_event = asyncio.Event()
         self._wakes = None
         self._wake_ready = False
-        self._next_regular_at = None
+        self._regular_deadlines: Dict[bool, RegularCheckDeadline] = {}
         self._next_pass_at = None
         self._scheduler_phase = "stopped"
         self._observations = {}
@@ -123,21 +129,24 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
         self._management_epoch = getattr(self, "_management_epoch", 0) + 1
         await self._sync_scheduler()
 
-    async def _stop_scheduler(self) -> None:
+    async def _stop_scheduler(self, *, keep_regular: bool = False) -> None:
         task = self._scheduler_task
         self._scheduler_task = None
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        self._next_regular_at = self._next_pass_at = None
+        if not keep_regular:
+            self._regular_deadlines = {}
+        self._next_pass_at = None
         self._scheduler_phase = "stopped"
 
     async def _sync_scheduler(self) -> None:
         async with self._lifecycle_lock:
-            await self._stop_scheduler()
+            await self._stop_scheduler(keep_regular=True)
             # Management stays readable when automatic scheduling is disabled.
             self._bot_qq = await self._get_global_str("bot.qq_account", "")
             if not self.config.plugin.enabled or not self.config.scheduler.enabled:
+                self._regular_deadlines = {}
                 self.ctx.logger.info("Neko Proactive Mai 调度器已禁用")
                 return
             # Keep cooldown state; only the scheduler resolves targets, avoiding
@@ -1154,16 +1163,36 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
         )
         return delay if delay > 0 else 1
 
-    def _next_sleep_seconds(self) -> int:
-        base_interval = max(1, self.config.scheduler.check_interval)
-        jitter = self.config.scheduler.jitter
-        actual_minutes = (
-            base_interval + random.randint(-jitter, jitter) if jitter > 0 else base_interval
-        )
-        return max(60, actual_minutes * 60)
+    @staticmethod
+    def _next_regular_deadline(cadence: Tuple[int, int]) -> RegularCheckDeadline:
+        interval, jitter = cadence
+        offset = random.randint(-jitter, jitter) if jitter > 0 else 0
+        delay = max(1, interval + offset) * 60
+        return RegularCheckDeadline(cadence, time.monotonic() + delay, time.time() + delay)
+
+    def _next_regular_at(self, is_group: bool) -> Optional[float]:
+        deadline = self._regular_deadlines.get(is_group)
+        return deadline.wall_at if deadline else None
 
     async def _schedule_loop(self) -> None:
-        next_regular = 0
+        cfg = self.config
+        # Saving one interval leaves the other side's next check in place.
+        previous = self._regular_deadlines
+        deadlines = self._regular_deadlines = {}
+        for is_group, targets in (
+            (True, cfg.target.allowed_groups),
+            (False, cfg.target.allowed_friends),
+        ):
+            if not targets:
+                continue
+            cadence = cfg.scheduler.cadence_for(is_group)
+            old = previous.get(is_group)
+            if old is None:
+                deadlines[is_group] = RegularCheckDeadline(cadence, 0, None)
+            elif old.cadence == cadence:
+                deadlines[is_group] = old
+            else:
+                deadlines[is_group] = self._next_regular_deadline(cadence)
         while True:
             try:
                 if not self.config.plugin.enabled or not self.config.scheduler.enabled:
@@ -1182,10 +1211,11 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     await asyncio.sleep(15)
                     continue
 
-                regular = time.monotonic() >= next_regular
+                now = time.monotonic()
+                due = {kind for kind, deadline in deadlines.items() if deadline.monotonic_at <= now}
                 self._scheduler_phase = "checking"
-                for state in list(self._states.values()) if regular else []:
-                    if not state.stream_id or state.platform != "qq":
+                for state in list(self._states.values()) if due else []:
+                    if not state.stream_id or state.platform != "qq" or state.is_group not in due:
                         continue
                     target_id = state.target_id
                     allowed = (
@@ -1201,14 +1231,12 @@ class LonelyMaiPlugin(WakeManagement, MaiBotPlugin):
                     except Exception as e:
                         self.ctx.logger.error(f"[{target_id}] 检查异常: {e}", exc_info=True)
 
-                if regular:
-                    next_regular = time.monotonic() + self._next_sleep_seconds()
-                    self._next_regular_at = (
-                        time.time() + max(0, next_regular - time.monotonic())
-                        if any(s.platform == "qq" and s.stream_id for s in self._states.values())
-                        else None
-                    )
+                for kind in due:
+                    deadlines[kind] = self._next_regular_deadline(deadlines[kind].cadence)
                 await self._run_wakes()
+                next_regular = min(
+                    (deadline.monotonic_at for deadline in deadlines.values()), default=float("inf")
+                )
                 sleep_seconds = min(max(1, next_regular - time.monotonic()), self._wake_delay())
                 self._scheduler_phase = "waiting"
                 self._next_pass_at = time.time() + sleep_seconds

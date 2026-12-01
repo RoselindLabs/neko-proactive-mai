@@ -89,6 +89,9 @@ class LifeIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(template["plugin"]["config_version"], "2.0.0")
         self.assertEqual(template["plugin"]["version"], self.bot.config.plugin.version)
         self.assertEqual(template["intent"]["group_text"], self.bot.config.intent.group_text)
+        scheduler = self.mod.LonelyMaiConfig.model_validate(template).scheduler
+        self.assertEqual(scheduler.cadence_for(True), (120, 10))
+        self.assertEqual(scheduler.cadence_for(False), (45, 5))
 
     async def test_group_uses_own_prompt_without_asserting_a_cold_chat(self):
         self.bot.config.intent.private_text = "明确私聊定制"
@@ -136,8 +139,10 @@ class LifeIntentTests(unittest.IsolatedAsyncioTestCase):
                 "enabled": True,
                 "start_time": "08:00",
                 "end_time": "23:00",
-                "check_interval": 30,
-                "jitter": 5,
+                "group_check_interval": 120,
+                "group_jitter": 10,
+                "private_check_interval": 45,
+                "private_jitter": 5,
                 "probability": 0.2,
                 "min_interval_between_chats": 60,
                 "isolation_time": 15,
@@ -160,7 +165,8 @@ class LifeIntentTests(unittest.IsolatedAsyncioTestCase):
         fields = schema["$defs"]["SchedulerSection"]["properties"]
         self.assertIn("其他插件", fields["enabled"]["description"])
         self.assertIn("服务器本地时间", fields["start_time"]["description"])
-        self.assertIn("检查等待", fields["jitter"]["description"])
+        self.assertIn("110～130 分钟", fields["group_jitter"]["description"])
+        self.assertIn("40～50 分钟", fields["private_jitter"]["description"])
         self.assertIn("不保证", fields["probability"]["description"])
         self.assertIn("宿主接受", fields["min_interval_between_chats"]["description"])
 

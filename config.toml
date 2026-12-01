@@ -1,14 +1,16 @@
 [plugin]
 enabled = false
 config_version = "2.0.0"
-version = "2.10.7"
+version = "2.11.0"
 
 [scheduler]
 enabled = true
 start_time = "08:00"
 end_time = "23:00"
-check_interval = 30
-jitter = 3
+group_check_interval = 120
+group_jitter = 10
+private_check_interval = 45
+private_jitter = 5
 probability = 0.7
 min_interval_between_chats = 60
 isolation_time = 0

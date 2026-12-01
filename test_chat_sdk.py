@@ -9,7 +9,7 @@ from maibot_sdk import PluginContext
 from maibot_sdk.context import PluginPaths
 
 import test_wakes as fixtures
-from test_wakes import NOW, iso, host_stream
+from test_wakes import NOW, iso, host_stream, mod
 
 
 class ChatSDKTests(unittest.IsolatedAsyncioTestCase):
@@ -49,7 +49,10 @@ class ChatSDKTests(unittest.IsolatedAsyncioTestCase):
         self.bot.config.target.allowed_friends = ["friend"]
         self.bot._scheduler_task = Mock(done=Mock(return_value=False))
         self.bot._scheduler_phase = "waiting"
-        self.bot._next_regular_at = self.bot._next_pass_at = NOW + 1800
+        self.bot._next_pass_at = NOW + 1800
+        for kind in (True, False):
+            cadence = self.bot.config.scheduler.cadence_for(kind)
+            self.bot._regular_deadlines[kind] = mod.RegularCheckDeadline(cadence, 1800, NOW + 1800)
         self.bot._states = {}
 
     async def selected(self):
@@ -99,7 +102,7 @@ class ChatSDKTests(unittest.IsolatedAsyncioTestCase):
         row = await self.selected()
         self.assertEqual(row["status"], "待到点检查")
         self.assertTrue(self.bot._wake_event.is_set())
-        self.assertEqual(self.bot._next_regular_at, NOW + 1800)
+        self.assertEqual(self.bot._next_regular_at(False), NOW + 1800)
         it = row["singles"][0]
         await self.bot.wake_save(
             **self.identity(row), item_id=it["item_id"], version=it["version"], intent="更新依据"

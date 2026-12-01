@@ -548,6 +548,15 @@ class WakeManagement:
                 running = self._scheduler_task is not None and not self._scheduler_task.done()
                 enabled = self._automatic_enabled() and self._wake_ready and running
                 opening = next_activity(now, cfg.start_time, cfg.end_time)
+                regular_by_kind = {kind: self._next_regular_at(kind) for kind in (True, False)}
+                rules_by_kind = {}
+                for kind in (True, False):
+                    interval, jitter = cfg.cadence_for(kind)
+                    rules_by_kind[kind] = (
+                        f"{cfg.start_time}–{cfg.end_time} · 检查 {interval}±{jitter} 分钟"
+                        f" · 概率 {cfg.probability:g} · 最小间隔 {cfg.min_interval_between_chats} 分钟"
+                        f" · 静默 {cfg.isolation_time} 分钟"
+                    )
                 targets = (
                     [(True, str(t).strip()) for t in self.config.target.allowed_groups]
                     + [(False, str(t).strip()) for t in self.config.target.allowed_friends]
@@ -556,6 +565,7 @@ class WakeManagement:
                 targets = list(dict.fromkeys((g, t) for g, t in targets if text(t, 128)))
                 truncated = len(targets) > 128
                 base, reservations, current_private, current_sessions = [], [], set(), {}
+                next_checks = []
                 for group, target in targets[:128]:
                     identity = self._target_view(target)
                     plans_only = identity["platform"] == "telegram"
@@ -624,6 +634,11 @@ class WakeManagement:
                     )
                     if plans_only:
                         reason = "仅计划唤醒" if enabled and stream else reason
+                    next_check = (
+                        regular_by_kind[group] if enabled and stream and not plans_only else None
+                    )
+                    if next_check is not None:
+                        next_checks.append(next_check)
                     last = self._submission_results.get((group, target))
                     if not stream or (last and last.get("session") != stream["session"]):
                         last = None
@@ -709,17 +724,12 @@ class WakeManagement:
                             "state": reason,
                             "next": "—"
                             if plans_only
-                            else local_time(self._next_regular_at)
-                            if enabled and stream and self._next_regular_at
+                            else local_time(next_check)
+                            if next_check is not None
                             else "正在检查"
                             if enabled and stream
                             else "—",
-                            "rules": "仅单次与重复计划"
-                            if plans_only
-                            else cfg.start_time
-                            + "–"
-                            + cfg.end_time
-                            + f" · {cfg.check_interval}±{cfg.jitter}分钟 · 概率{cfg.probability:g}",
+                            "rules": "仅单次与重复计划" if plans_only else rules_by_kind[group],
                             "guard": "仅计划安全间距"
                             if plans_only
                             else (
@@ -926,7 +936,7 @@ class WakeManagement:
                     "inactive": hidden,
                     "cleanup": cleanup,
                     "state": "自动调度运行中" if enabled else "自动调度已关闭或未运行",
-                    "deadline": local_time(self._next_regular_at) if enabled else "—",
+                    "deadline": local_time(min(next_checks, default=None)),
                     "pass": local_time(self._next_pass_at) if enabled else "—",
                     "phase": {
                         "stopped": "已停止",
@@ -942,8 +952,5 @@ class WakeManagement:
                     else f"{len(base)}个基础目标 · {len(reservations)}个可查看私聊",
                     "operation": self._management_operation,
                     "checked_at": now,
-                    "rules": cfg.start_time
-                    + "–"
-                    + cfg.end_time
-                    + f" · 周期{cfg.check_interval}±{cfg.jitter}分钟 · 概率{cfg.probability:g} · 最小间隔{cfg.min_interval_between_chats}分钟 · 静默{cfg.isolation_time}分钟",
+                    "rules": rules_by_kind[False],
                 }
